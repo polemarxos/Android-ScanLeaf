@@ -35,7 +35,7 @@ class StoreScreenshots {
         val vm = AppVM(rule.activity.application as Application)
         Prefs.setForTest(Settings()); Langs.setForTest(setOf("ell", "eng")); Demo.fill(vm.store)
         vm.taken = 2
-        val st = CameraState().apply { quad = Demo.tilt; hold = 0.6f }
+        val st = CameraState().apply { quads = listOf(Demo.tilt); hold = 0.6f }
         shot.show("en", false, 1f) { CameraControls(vm, Host.None, st) { Image(Demo.photo(Demo.letter).asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }; shot.save("1")
         shot.show("en", false, 1f) { Surface(Modifier.fillMaxSize()) { PageScreen(vm, "d1", "d1p0") } }; shot.save("2")
         shot.show("en", false, 1f) { Surface(Modifier.fillMaxSize()) { HomeScreen(vm, Host.None) } }; shot.save("3")

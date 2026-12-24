@@ -52,6 +52,47 @@ class CoreTests {
         check("turned", photo(turned, 0x405060, 0xF0EEE8), Quad.sorted(turned.points), 0.015f)
     }
 
+    /** Several sheets on one table: each photo is painted over the last, only inside its page. */
+    private fun sheets(qs: List<Quad>, table: Int, paper: Int, shadow: Float = 0.25f): Img {
+        val base = photo(qs[0], table, paper, shadow)
+        for (q in qs.drop(1)) {
+            val o = photo(q, table, paper, shadow, seed = 7)
+            val c = q.points
+            for (y in 0 until base.h) for (x in 0 until base.w) {
+                val px = (x + 0.5f) / base.w; val py = (y + 0.5f) / base.h
+                if ((0..3).all { i -> val a = c[i]; val b = c[(i + 1) % 4]; (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x) >= 0 }) base.px[y * base.w + x] = o.px[y * base.w + x]
+            }
+        }
+        return base
+    }
+
+    private fun checkMany(name: String, qs: List<Quad>, table: Int, paper: Int = 0xF0EEE8) {
+        val f = Detector.severalExact(sheets(qs, table, paper))
+        assertEquals("$name: ${f.map { it.quad }}", qs.size, f.size)
+        f.zip(qs).forEach { (a, b) -> assertTrue("$name off ${a.quad.distance(b)}", a.quad.distance(b) < 0.02f) }
+        assertEquals("$name live", qs.size, Detector.severalQuick(sheets(qs, table, paper).shrinkTo(320)).size)
+    }
+
+    @Test fun twoPagesInOnePhoto() {
+        fun side(gap: Float) = listOf(Quad(Pt(0.06f, 0.30f), Pt(0.5f - gap / 2, 0.29f), Pt(0.49f - gap / 2, 0.74f), Pt(0.04f, 0.75f)), Quad(Pt(0.5f + gap / 2, 0.29f), Pt(0.94f, 0.30f), Pt(0.96f, 0.75f), Pt(0.49f + gap / 2, 0.74f)))
+        for (g in listOf(0.03f, 0.06f, 0.12f)) { checkMany("dark, gap $g", side(g), 0x503828); checkMany("wood, gap $g", side(g), 0xC9A878) }
+        checkMany("grey desk", side(0.05f), 0xB4B4B4)
+        checkMany("one above the other", listOf(Quad(Pt(0.2f, 0.04f), Pt(0.8f, 0.05f), Pt(0.81f, 0.47f), Pt(0.19f, 0.46f)), Quad(Pt(0.19f, 0.52f), Pt(0.81f, 0.53f), Pt(0.82f, 0.96f), Pt(0.18f, 0.95f))), 0x405060)
+        checkMany("askew", listOf(Quad(Pt(0.10f, 0.20f), Pt(0.48f, 0.12f), Pt(0.53f, 0.52f), Pt(0.14f, 0.60f)), Quad(Pt(0.58f, 0.42f), Pt(0.93f, 0.46f), Pt(0.89f, 0.88f), Pt(0.53f, 0.83f))), 0x503828)
+    }
+
+    @Test fun onePageStaysOne() {
+        for (t in listOf(0x503828, 0xC9A878, 0xC4C4C4, 0xDEDEDC)) Detector.severalExact(photo(tilted, t, 0xF0EEE8)).let { assertEquals("${t.toString(16)} ${it.map { f -> f.quad }}", 1, it.size) }
+        // An open book: a fold is not a gap.
+        val q = Quad(Pt(0.06f, 0.25f), Pt(0.95f, 0.27f), Pt(0.93f, 0.75f), Pt(0.05f, 0.73f))
+        assertEquals(1, Detector.severalExact(photo(q, 0x503828, 0xF0EEE8, fold = true)).size)
+        // Two white boxes printed on a tinted page.
+        val page = photo(tilted, 0x503828, 0xB8C8D8, 0.1f)
+        val hm = Homography.toQuad(tilted.scale(page.w.toFloat(), page.h.toFloat()))
+        for (j in 0..1500) for (i in 0..1500) for (k in 0..1) { val p = hm.map(0.08 + k * 0.45 + 0.39 * i / 1500, 0.12 + 0.75 * j / 1500); page.px[p.y.toInt() * page.w + p.x.toInt()] = Img.rgb(246, 246, 246) }
+        assertEquals(1, Detector.severalExact(page).size)
+    }
+
     @Test fun noPageNoGuess() {
         val rnd = Random(4)
         val plain = Img(600, 800); for (i in plain.px.indices) { val v = 180 + rnd.nextInt(-6, 7); plain.px[i] = Img.rgb(v, v, v) }

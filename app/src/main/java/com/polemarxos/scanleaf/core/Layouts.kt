@@ -7,6 +7,14 @@ import kotlin.math.roundToInt
 
 /** An open book: finds the fold and gives the two pages. */
 object Book {
+    /** Any page in two: side by side when it is wide, one above the other when it is tall. */
+    fun halves(photo: Img, quad: Quad): Pair<Quad, Quad> {
+        val q = quad.scale(photo.w.toFloat(), photo.h.toFloat())
+        if (q.tl.dist(q.tr) + q.bl.dist(q.br) >= q.tl.dist(q.bl) + q.tr.dist(q.br)) return split(photo, quad)
+        val (a, b) = split(photo, Quad(quad.tr, quad.br, quad.bl, quad.tl))
+        return Quad(a.bl, a.tl, a.tr, a.br) to Quad(b.bl, b.tl, b.tr, b.br)
+    }
+
     fun split(photo: Img, quad: Quad): Pair<Quad, Quad> {
         val flat = Warp.page(photo, quad, 480, aspect = 1.4)
         val w = flat.w; val h = flat.h

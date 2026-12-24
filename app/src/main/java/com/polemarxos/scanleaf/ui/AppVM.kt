@@ -116,7 +116,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             File(app.cacheDir, "shot").listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3600_000) it.delete() }
         }
         // Photos taken just before the app was closed.
-        for (d in store.docs.value) for (p in d.pages) if (p.rev == 0) process(d.id, p.id, null, Mode.PAGE)
+        for (d in store.docs.value) for (p in d.pages) if (p.rev == 0) process(d.id, p.id, emptyList(), Mode.PAGE)
     }
 
     private fun fail(e: Throwable) {
@@ -150,11 +150,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         return store.put(Doc(Store.newId(), s(R.string.new_title, date), folder, now))
     }
 
-    fun photoTaken(f: File, live: Quad?) {
+    fun photoTaken(f: File, live: List<Quad> = emptyList()) {
         if (mode == Mode.CARD) {
             viewModelScope.launch {
                 val q = withContext(Dispatchers.Default) { runCatching { Detector.exact(Pictures.decode(f, 1600).toImg())?.quad }.getOrNull() }
-                card += CardSide(f, q ?: live ?: Quad(com.polemarxos.scanleaf.core.Pt(.1f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .7f), com.polemarxos.scanleaf.core.Pt(.1f, .7f)))
+                card += CardSide(f, q ?: live.firstOrNull() ?: Quad(com.polemarxos.scanleaf.core.Pt(.1f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .7f), com.polemarxos.scanleaf.core.Pt(.1f, .7f)))
                 if (card.size == 2) openCardCrop()
             }
             return
@@ -183,7 +183,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { fail(e); null }
     }
 
-    private fun process(doc: String, id: String, live: Quad?, mode: Mode) {
+    private fun process(doc: String, id: String, live: List<Quad>, mode: Mode) {
         working += id
         viewModelScope.launch {
             try {
@@ -193,18 +193,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         val b = Pictures.decode(f, Pictures.PHOTO_SIDE)
                         Pictures.saveJpeg(b, f, 90)
                         val img = b.toImg()
-                        val quad = Detector.exact(img)?.quad ?: live ?: Quad.FULL
+                        val found = if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img)?.quad)
+                        // What the live picture showed counts when the photo itself shows less.
+                        val quads = if (found.isEmpty() || (mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
                         val p = store.get(doc)?.page(id) ?: return@withContext
-                        if (mode == Mode.BOOK) {
-                            val (l, r) = Book.split(img, quad)
-                            val second = p.copy(id = Store.newId(), quad = r)
-                            f.copyTo(store.photo(doc, second.id), true)
-                            val a = Pictures.render(store, doc, p.copy(quad = l)); val c = Pictures.render(store, doc, second)
-                            store.edit(doc) { d -> d.copy(pages = d.pages.flatMap { if (it.id == id) listOf(a, c) else listOf(it) }) }
-                        } else {
-                            val done = Pictures.render(store, doc, p.copy(quad = quad))
-                            store.editPage(doc, id) { done }
-                        }
+                        val n = divide(doc, p, if (mode == Mode.BOOK) Book.split(img, quads[0]).toList() else quads)
+                        if (n > 1 && cameraDoc == doc && taken > 0) withContext(Dispatchers.Main) { taken += n - 1 }
                     }
                 }
                 autoRead(doc)
@@ -216,6 +210,35 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Puts one page for each part of the photo in the place of [p]. Every page keeps the whole photo, so its edges can still be moved. */
+    private fun divide(doc: String, p: Page, parts: List<Quad>): Int {
+        val pages = parts.mapIndexed { i, q ->
+            val page = if (i == 0) p.copy(quad = q) else p.copy(id = Store.newId(), quad = q, rev = 0, signs = emptyList()).also { store.photo(doc, p.id).copyTo(store.photo(doc, it.id), true) }
+            Pictures.render(store, doc, page)
+        }
+        store.edit(doc) { d -> d.copy(pages = d.pages.flatMap { if (it.id == p.id) pages else listOf(it) }) }
+        return pages.size
+    }
+
+    /** For two sheets that touch each other, where no table shows between them. */
+    fun splitPage(doc: String, id: String) {
+        working += id
+        viewModelScope.launch {
+            try {
+                drawing.withLock {
+                    withContext(Dispatchers.Default) {
+                        val p = store.get(doc)?.page(id) ?: return@withContext
+                        val old = store.result(doc, p)
+                        val (a, b) = Book.halves(Pictures.decode(store.photo(doc, id), 1600).toImg(), p.quad)
+                        divide(doc, p.copy(text = null, words = emptyList(), signs = emptyList()), listOf(a, b))
+                        old.delete()
+                    }
+                }
+                autoRead(doc)
+            } catch (e: Throwable) { fail(e) } finally { working -= id }
+        }
+    }
+
     fun importImages(uris: List<Uri>, into: String? = importInto) {
         if (uris.isEmpty()) return
         importInto = null
@@ -223,7 +246,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             val doc = into?.takeIf { store.get(it) != null } ?: newDoc().id
             val ids = withContext(Dispatchers.IO) { uris.mapNotNull { u -> add(doc) { f -> Pdfs.fetch(getApplication(), u, f) } } }
             if (ids.isEmpty()) { store.get(doc)?.takeIf { it.pages.isEmpty() }?.let { store.delete(it.id) }; return@work }
-            ids.forEach { process(doc, it, null, Mode.PAGE) }
+            ids.forEach { process(doc, it, emptyList(), Mode.PAGE) }
             if (top == Screen.Camera) { cameraDoc = doc; taken += ids.size; finishCamera() } else if ((top as? Screen.Document)?.doc != doc) open(Screen.Document(doc))
         }
     }

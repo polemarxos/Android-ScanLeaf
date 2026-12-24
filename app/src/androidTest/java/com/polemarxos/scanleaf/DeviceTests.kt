@@ -81,7 +81,7 @@ class DeviceTests {
             lateinit var vm: AppVM
             s.onActivity { vm = ViewModelProvider(it)[AppVM::class.java]; vm.store.docs.value.forEach { d -> vm.store.delete(d.id) } }
             snap("01-empty")
-            s.onActivity { vm.mode = Mode.PAGE; vm.photoTaken(Demo.shot(app.cacheDir), null) }
+            s.onActivity { vm.mode = Mode.PAGE; vm.photoTaken(Demo.shot(app.cacheDir)) }
             until("page ready and read") { vm.store.docs.value.singleOrNull()?.pages?.singleOrNull()?.text != null }
             val d = vm.store.docs.value.single()
             assertTrue(d.pages[0].quad.toString(), d.pages[0].quad.distance(Demo.tilt) < 0.02f)
@@ -101,13 +101,22 @@ class DeviceTests {
             s.onActivity { vm.pdfToDocument(vm.toolFiles[0]) }; until("pdf opened") { vm.store.docs.value.size == 2 && vm.progress == null }; snap("08-from-pdf")
 
             // Card: two photos, one A4 page.
-            s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.CARD; vm.photoTaken(Demo.shot(app.cacheDir), null) }
+            s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.CARD; vm.photoTaken(Demo.shot(app.cacheDir)) }
             until("side 1") { vm.card.size == 1 }
-            s.onActivity { vm.photoTaken(Demo.shot(File(app.cacheDir, "b")), null) }; until("corners") { vm.top == Screen.CardCrop }; Thread.sleep(1500); snap("09-card")
+            s.onActivity { vm.photoTaken(Demo.shot(File(app.cacheDir, "b"))) }; until("corners") { vm.top == Screen.CardCrop }; Thread.sleep(1500); snap("09-card")
             s.onActivity { vm.finishCard((0 until vm.card.size).map { vm.card[it] }) }; until("card page") { vm.top is Screen.Document && vm.progress == null }; snap("10-card-page")
 
+            // Two sheets in one photo: two pages, each with its own text. Then one of them cut in two by hand.
+            s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.PAGE; vm.photoTaken(File(app.cacheDir, "two.jpg").also { Pictures.saveJpeg(Demo.pairPhoto(), it) }); }
+            until("two sheets") { vm.cameraDoc?.let { id -> vm.store.get(id)?.pages?.let { it.size == 2 && it.all { p -> p.text != null } } } == true }
+            val two = vm.store.get(vm.cameraDoc!!)!!
+            assertTrue(two.pages[0].text!!, Texts.matches("κεραμικης", two.pages[0].text!!)); assertTrue(two.pages[1].text!!, Texts.matches("ζαχαρη", two.pages[1].text!!))
+            assertFalse(Texts.matches("ζαχαρη", two.pages[0].text!!))
+            s.onActivity { vm.finishCamera() }; snap("10b-two-sheets")
+            s.onActivity { vm.splitPage(two.id, two.pages[0].id) }; until("split") { vm.store.get(two.id)!!.pages.size == 3 }
+
             // Book: one photo, two pages.
-            s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.BOOK; vm.photoTaken(Demo.shot(app.cacheDir), null); vm.finishCamera() }
+            s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.BOOK; vm.photoTaken(Demo.shot(app.cacheDir)); vm.finishCamera() }
             until("two pages") { vm.store.docs.value.any { it.pages.size == 2 && it.pages.all { p -> p.rev > 0 } } }
 
             // The real camera of the emulator.

@@ -79,6 +79,7 @@ fun PageScreen(vm: AppVM, doc: String, page: String) {
     // Coming back from the crop or signature screen shows the same page.
     LaunchedEffect(p.id) { val i = vm.stack.lastIndex; if (vm.stack[i] is Screen.PageView) vm.stack[i] = Screen.PageView(doc, p.id) }
     var ask by remember { mutableStateOf(false) }
+    var split by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var looks by remember(p.id, p.quad, p.rotation) { mutableStateOf<List<Pair<Filter, Bitmap>>>(emptyList()) }
     LaunchedEffect(p.id, p.quad, p.rotation) { if (p.rev > 0) looks = vm.previews(doc, p) }
@@ -87,10 +88,11 @@ fun PageScreen(vm: AppVM, doc: String, page: String) {
 
     Scaffold(topBar = {
         Bar(stringResource(R.string.page_of, pager.currentPage + 1, d.pages.size), { vm.back() }) {
-            if (d.pages.size > 1) {
+            run {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.more)) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(stringResource(R.string.filter_all, stringResource(filterName(p.filter)))) }, { menu = false; vm.change(doc, d.pages.map { it.id }) { it.copy(filter = p.filter) } })
+                    DropdownMenuItem({ Text(stringResource(R.string.split_page)) }, { menu = false; if (p.signs.isEmpty()) vm.splitPage(doc, p.id) else split = true }, enabled = !busy)
+                    if (d.pages.size > 1) DropdownMenuItem({ Text(stringResource(R.string.filter_all, stringResource(filterName(p.filter)))) }, { menu = false; vm.change(doc, d.pages.map { it.id }) { it.copy(filter = p.filter) } })
                 }
             }
         }
@@ -121,6 +123,7 @@ fun PageScreen(vm: AppVM, doc: String, page: String) {
             d.pages.getOrNull(i)?.let { x -> Zoom(x.id, onZoom = { if (i == pager.currentPage) zoomed = it }) { PageImage(vm, d, x, 2200, Modifier.fillMaxSize().padding(14.dp)) } }
         }
     }
+    if (split) Ask(stringResource(R.string.split_page), stringResource(R.string.split_signs), stringResource(R.string.split_do), { split = false }) { vm.splitPage(doc, p.id) }
     if (ask) Ask(pluralStringResource(R.plurals.delete_pages, 1, 1), stringResource(R.string.no_undo), stringResource(R.string.delete), { ask = false }, true) { vm.deletePages(doc, setOf(p.id)) }
 }
 

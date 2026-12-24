@@ -99,5 +99,16 @@ object Demo {
         doc("d4", "Κουλουράκια της Ελένης", "Recipes", 12, listOf(Triple(recipe, Filter.NO_SHADOWS, "Κουλουράκια 250 γρ. βούτυρο")))
     }
 
+    /** Two sheets side by side on the table. */
+    val pair = listOf(Quad(Pt(0.05f, 0.30f), Pt(0.48f, 0.29f), Pt(0.475f, 0.745f), Pt(0.04f, 0.75f)), Quad(Pt(0.53f, 0.29f), Pt(0.955f, 0.305f), Pt(0.965f, 0.755f), Pt(0.525f, 0.745f)))
+
+    fun pairPhoto(): Bitmap {
+        val b = photo(letter, pair[0])
+        val s = pair[1].scale(b.width.toFloat(), b.height.toFloat())
+        val m = Matrix().apply { setPolyToPoly(floatArrayOf(0f, 0f, recipe.width.toFloat(), 0f, recipe.width.toFloat(), recipe.height.toFloat(), 0f, recipe.height.toFloat()), 0, s.points.flatMap { listOf(it.x, it.y) }.toFloatArray(), 0, 4) }
+        Canvas(b).drawBitmap(recipe, m, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return b
+    }
+
     fun shot(cache: File): File = File(cache, "shot/demo.jpg").also { Pictures.saveJpeg(photo(letter), it) }
 }

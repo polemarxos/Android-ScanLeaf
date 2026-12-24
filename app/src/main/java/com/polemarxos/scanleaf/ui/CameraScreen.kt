@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,7 +90,7 @@ import java.util.concurrent.Executors
 
 /** What the live picture shows and what the buttons do. Without a real camera in tests. */
 class CameraState {
-    var quad by mutableStateOf<Quad?>(null)
+    var quads by mutableStateOf<List<Quad>>(emptyList())
     var hold by mutableStateOf(0f)
     var torch by mutableStateOf(false)
     var hasTorch by mutableStateOf(true)
@@ -146,7 +147,7 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
         Box(Modifier.fillMaxWidth().weight(1f, fill = false).aspectRatio(3f / 4f)) {
             preview()
             Canvas(Modifier.fillMaxSize()) {
-                st.quad?.let { q ->
+                for (q in st.quads) {
                     val p = Path().apply { q.points.forEachIndexed { i, v -> if (i == 0) moveTo(v.x * size.width, v.y * size.height) else lineTo(v.x * size.width, v.y * size.height) }; close() }
                     drawPath(p, Mint.copy(alpha = 0.14f + 0.22f * st.hold))
                     drawPath(p, Mint, style = Stroke(3.dp.toPx(), join = StrokeJoin.Round))
@@ -156,6 +157,7 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
             val hint = when {
                 vm.mode == Mode.CARD -> stringResource(if (vm.card.isEmpty()) R.string.card_front else R.string.card_back)
                 vm.mode == Mode.BOOK -> stringResource(R.string.book_hint)
+                st.quads.size > 1 -> pluralStringResource(R.plurals.pages, st.quads.size, st.quads.size)
                 st.hold > 0f && s.autoShoot -> stringResource(R.string.hold_still)
                 else -> null
             }
@@ -199,6 +201,7 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
     val view = remember { PreviewView(c).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     var camera by remember { mutableStateOf<Camera?>(null) }
     val shutter = remember { AutoShutter() }
+    val seen = remember { LongArray(1) }; val round = remember { IntArray(1) }
     val worker = remember { Executors.newSingleThreadExecutor() }
     val capture = remember {
         ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setJpegQuality(95).setResolutionSelector(
@@ -221,7 +224,7 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
             // Also after a press of the button: the same page is not taken again by itself.
             frame[0]?.let { shutter.shot(it) }
             val turned = when (capture.targetRotation) { Surface.ROTATION_90 -> 270; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 90; else -> 0 }
-            val live = st.quad?.rotate(turned)
+            val live = st.quads.map { it.rotate(turned) }
             val f = File(c.cacheDir, "shot").apply { mkdirs() }.let { File(it, Store.newId() + ".jpg") }
             waiting = f
             capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(c), object : ImageCapture.OnImageSavedCallback {
@@ -247,13 +250,22 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                 val main = ContextCompat.getMainExecutor(c)
                 look.setAnalyzer(worker) { shot ->
                     val img = try { small(shot) } finally { shot.close() }
-                    val q = Detector.quick(img)?.quad
+                    // Looking for several sheets takes longer: every third frame, and every frame while there are some.
+                    val several = vm.mode == Mode.PAGE && Prefs.value.sheets
+                    val now = System.currentTimeMillis()
+                    val holding = now - seen[0] < 900
+                    val many = if (several && (holding || round[0]++ % 3 == 0)) Detector.severalQuick(img).map { it.quad } else emptyList()
+                    if (many.size > 1) seen[0] = now
+                    // One frame that misses a sheet must not make the outline jump.
+                    if (many.size < 2 && several && holding) return@setAnalyzer
+                    val found = many.ifEmpty { listOfNotNull(Detector.quick(img)?.quad) }
                     main.execute {
                         if (closed) return@execute
                         frame[0] = img
-                        val old = st.quad
+                        val old = st.quads
+                        val q = found.firstOrNull()
                         // Calmer outline: follow small movements softly, jump on big ones.
-                        st.quad = if (q != null && old != null && old.distance(q) < 0.05f) Quad.of(old.points.zip(q.points).map { (a, b) -> a * 0.5f + b * 0.5f }) else q
+                        st.quads = if (old.size == found.size) old.zip(found) { o, n -> if (o.distance(n) < 0.05f) Quad.of(o.points.zip(n.points).map { (a, b) -> a * 0.5f + b * 0.5f }) else n } else found
                         if (!Prefs.value.autoShoot || vm.mode == Mode.CARD && vm.card.size > 1) { st.hold = 0f; return@execute }
                         if (st.shooting) return@execute
                         if (shutter.feed(q, img, System.currentTimeMillis())) st.shoot()

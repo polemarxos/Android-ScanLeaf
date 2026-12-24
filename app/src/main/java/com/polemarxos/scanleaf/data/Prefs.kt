@@ -14,6 +14,8 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,
     val autoShoot: Boolean = true,
+    /** Separate sheets in one photo become separate pages. */
+    val sheets: Boolean = true,
     val filter: Filter = Filter.CLEAN,
     val paper: Paper = Paper.A4,
     val size: PdfSize = PdfSize.FULL,
@@ -35,7 +37,7 @@ object Prefs {
         val d = Settings()
         state.value = Settings(
             theme = read("theme", d.theme), dynamicColor = sp.getBoolean("dynamic", d.dynamicColor),
-            autoShoot = sp.getBoolean("autoShoot", d.autoShoot), filter = read("filter", d.filter),
+            autoShoot = sp.getBoolean("autoShoot", d.autoShoot), sheets = sp.getBoolean("sheets", d.sheets), filter = read("filter", d.filter),
             paper = read("paper", d.paper), size = read("size", d.size), autoText = sp.getBoolean("autoText", d.autoText),
             lock = sp.getBoolean("lock", d.lock), autoUpdate = sp.getBoolean("autoUpdate", d.autoUpdate),
             lastUpdateCheck = sp.getLong("lastUpdateCheck", 0),
@@ -52,7 +54,7 @@ object Prefs {
         val n = f(state.value)
         state.value = n
         if (!::sp.isInitialized) return
-        sp.edit().putString("theme", n.theme.name).putBoolean("dynamic", n.dynamicColor).putBoolean("autoShoot", n.autoShoot)
+        sp.edit().putString("theme", n.theme.name).putBoolean("dynamic", n.dynamicColor).putBoolean("autoShoot", n.autoShoot).putBoolean("sheets", n.sheets)
             .putString("filter", n.filter.name).putString("paper", n.paper.name).putString("size", n.size.name)
             .putBoolean("autoText", n.autoText).putBoolean("lock", n.lock).putBoolean("autoUpdate", n.autoUpdate)
             .putLong("lastUpdateCheck", n.lastUpdateCheck).apply()

@@ -15,6 +15,7 @@ Document scanner for Android. Point the camera at a page and get a clean PDF. Ev
 - **Finds the page live** and takes the photo by itself when it is steady
 - **Straightens it** to its real shape; move the corners by hand with a magnifier when needed
 - **Removes shadows**; clean colour, grey, and black and white looks
+- **Several pages in one photo**: put them on the table with a little space between, each becomes its own page
 - **ID card**: both sides on one A4 page, in real size
 - **Book**: one photo becomes two pages
 - **Reads the text** on the phone, in 30 languages including Greek: search your documents, copy text, make searchable PDFs

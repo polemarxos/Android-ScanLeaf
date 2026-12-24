@@ -176,6 +176,11 @@
     <string name="g_update">Ενημερώσεις</string>
     <string name="s_auto">Αυτόματη λήψη</string>
     <string name="s_auto_text">Βγάζει τη φωτογραφία όταν το χαρτί είναι σταθερό</string>
+    <string name="s_sheets">Πολλές σελίδες σε μια φωτογραφία</string>
+    <string name="s_sheets_text">Άφησε λίγο κενό ανάμεσά τους. Κάθε μία γίνεται δική της σελίδα.</string>
+    <string name="split_page">Χωρισμός στα δύο</string>
+    <string name="split_do">Χωρισμός</string>
+    <string name="split_signs">Η υπογραφή αυτής της σελίδας θα αφαιρεθεί.</string>
     <string name="s_filter">Εμφάνιση νέων σελίδων</string>
     <string name="s_autotext">Αυτόματο διάβασμα κειμένου</string>
     <string name="s_autotext_text">Οι νέες σελίδες βρίσκονται αμέσως στην αναζήτηση</string>

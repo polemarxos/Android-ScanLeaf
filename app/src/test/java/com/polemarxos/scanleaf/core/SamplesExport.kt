@@ -38,6 +38,8 @@ class SamplesExport {
                 "%s %s %.2f %d %s\n".format(java.util.Locale.US, f.nameWithoutExtension, kind, d?.score ?: 0f, ns / 1_000_000,
                     d?.quad?.points?.joinToString(" ") { "%.4f %.4f".format(java.util.Locale.US, it.x, it.y) } ?: "-"))
             line("quick", q, t1 - t0); line("exact", found, t2 - t1)
+            val t3 = System.nanoTime(); val many = Detector.severalQuick(small); val t4 = System.nanoTime()
+            Detector.severalExact(img).forEachIndexed { i, d -> line("sheet${i + 1}of${many.size}", d, t4 - t3) }
             val quad = found?.quad ?: Quad.FULL
             if (f.name.startsWith("book")) {
                 val (a, b) = Book.split(img, quad)

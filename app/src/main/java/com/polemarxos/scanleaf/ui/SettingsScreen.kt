@@ -61,6 +61,7 @@ fun SettingsScreen(vm: AppVM, host: Host) {
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Group(R.string.g_scan, Icons.Default.DocumentScanner) {
                 Toggle(R.string.s_auto, R.string.s_auto_text, s.autoShoot) { v -> Prefs.update { it.copy(autoShoot = v) } }
+                Toggle(R.string.s_sheets, R.string.s_sheets_text, s.sheets) { v -> Prefs.update { it.copy(sheets = v) } }
                 Item(R.string.s_filter, stringResource(filterName(s.filter))) { pick(R.string.s_filter, Filter.entries, s.filter, ::filterName) { v -> Prefs.update { it.copy(filter = v) } } }
             }
             Group(R.string.g_text, Icons.Default.TextFields) {

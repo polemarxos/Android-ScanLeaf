@@ -6,6 +6,7 @@
 - Looks: original, no shadows, clean, grey, black and white
 - ID card: both sides on one A4 page, in real size
 - Book: one photo becomes two pages
+- Several pages in one photo: each sheet becomes its own page; "Split in two" for sheets that touch
 - Reads the text of the pages on the phone (30 languages, downloaded when needed): search, copy, and PDFs with searchable text
 - Signatures: draw once, put on any page, turn and resize
 - Folders, search in titles and text, merge documents, move pages to a new document, drag to change the order

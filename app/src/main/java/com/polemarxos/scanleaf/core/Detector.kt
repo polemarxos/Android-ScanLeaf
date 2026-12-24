@@ -32,6 +32,142 @@ object Detector {
         return f.copy(quad = refine(mid, f.quad))
     }
 
+    private const val WIDE = 320
+
+    /**
+     * Separate sheets in one photo, in reading order. One page (or none) gives a list of one (or none).
+     * Sheets count as separate only when the table shows between them, so columns, boxes and folds never split a page.
+     */
+    fun severalQuick(img: Img): List<Found> = apart(img.shrinkTo(WIDE)) ?: listOfNotNull(quick(img))
+
+    fun severalExact(img: Img): List<Found> {
+        val mid = img.shrinkTo(1100)
+        val many = apart(mid.shrinkTo(WIDE)) ?: return listOfNotNull(exact(img))
+        return many.map { it.copy(quad = refine(mid, it.quad)) }
+    }
+
+    private fun apart(img: Img): List<Found>? {
+        val e = edges(img, 2)
+        val all = ArrayList<Found>()
+        each(e) { q, mean, low, _, _ -> if (mean > 0.42f && low > 0.28f) all += Found(q, 0.6f * mean + 0.4f * low) }
+        if (all.size < 2) return null
+        // The best few of each place, then only those that stand out from what is around them on every side.
+        val sheets = ArrayList<Found>()
+        for (f in all.sortedByDescending { it.score }) {
+            if (sheets.size >= 14) break
+            if (sheets.none { it.quad.distance(f.quad) < 0.035f * max(e.w, e.h) } && standsOut(img, f.quad)?.let { sameTable(it) } == true) sheets += f
+        }
+        var best: List<Found>? = null; var top = 0f
+        for (i in sheets.indices) for (j in i + 1 until sheets.size) {
+            val a = sheets[i]; val b = sheets[j]
+            if (!fit(a, b)) continue
+            val value = min(a.score, b.score) * sqrt((a.quad.area() + b.quad.area()) / (e.w.toFloat() * e.h))
+            if (value > top) { top = value; best = listOf(a, b) }
+        }
+        val pair = best ?: return null
+        val out = pair.toMutableList()
+        for (f in sheets) if (out.size < 4 && f !in out && out.all { fit(it, f) }) out += f
+        // White boxes printed on one larger page: that page is clearly bigger than the boxes together.
+        val around = hull(out.flatMap { it.quad.points })
+        val whole = search(img)?.let { it.copy(quad = it.quad.scale(e.w - 1f, e.h - 1f)) }
+        if ((sheets + listOfNotNull(whole)).any { w -> w !in out && w.quad.area() > 1.15f * around && out.all { inside(it.quad, w.quad) } }) return null
+        val cut = out.map { f -> Found(Quad.sorted(f.quad.points.map { Pt((it.x / (e.w - 1)).coerceIn(0f, 1f), (it.y / (e.h - 1)).coerceIn(0f, 1f)) }), f.score) }
+        return order(cut)
+    }
+
+    /** Area of the tightest outline around the points. */
+    private fun hull(points: List<Pt>): Float {
+        val p = points.sortedWith(compareBy({ it.x }, { it.y }))
+        fun half(l: List<Pt>): List<Pt> {
+            val h = ArrayList<Pt>()
+            for (c in l) {
+                while (h.size > 1 && (h[h.size - 1].x - h[h.size - 2].x) * (c.y - h[h.size - 2].y) - (h[h.size - 1].y - h[h.size - 2].y) * (c.x - h[h.size - 2].x) <= 0) h.removeAt(h.size - 1)
+                h += c
+            }
+            return h.dropLast(1)
+        }
+        val o = half(p) + half(p.reversed())
+        var s = 0f
+        for (i in o.indices) { val a = o[i]; val b = o[(i + 1) % o.size]; s += a.x * b.y - b.x * a.y }
+        return abs(s) / 2
+    }
+
+    /** Left to right; pages clearly below the others come after them. */
+    private fun order(l: List<Found>): List<Found> {
+        fun cy(f: Found) = f.quad.points.map { it.y }.average()
+        fun cx(f: Found) = f.quad.points.map { it.x }.average()
+        val tall = l.minOf { f -> f.quad.points.maxOf { it.y } - f.quad.points.minOf { it.y } }
+        val rows = ArrayList<MutableList<Found>>()
+        for (f in l.sortedBy { cy(it) }) { val r = rows.lastOrNull(); if (r != null && cy(f) - cy(r[0]) < tall * 0.5) r += f else rows += mutableListOf(f) }
+        return rows.flatMap { r -> r.sortedBy { cx(it) } }
+    }
+
+    private fun fit(a: Found, b: Found): Boolean {
+        val x = a.quad.area(); val y = b.quad.area()
+        return min(x, y) / max(x, y) > 0.4f && !overlap(a.quad, b.quad)
+    }
+
+    private fun inside(p: Pt, q: Quad): Boolean {
+        val c = q.points; var pos = 0; var neg = 0
+        for (i in 0..3) { val a = c[i]; val b = c[(i + 1) % 4]; if ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) >= 0) pos++ else neg++ }
+        return pos == 0 || neg == 0
+    }
+    private fun inside(a: Quad, b: Quad): Boolean { val c = a.points.reduce { x, y -> x + y } * 0.25f; return a.points.all { inside(it + (c - it) * 0.06f, b) } }
+
+    /** True when more than a sliver of one lies on the other. */
+    private fun overlap(a: Quad, b: Quad): Boolean {
+        fun hits(q: Quad, o: Quad): Int {
+            var n = 0
+            val h = Homography.toQuad(q)
+            for (i in 0..9) for (j in 0..9) if (inside(h.map((i + 0.5) / 10, (j + 0.5) / 10), o)) n++
+            return n
+        }
+        return hits(a, b) > 2 || hits(b, a) > 2
+    }
+
+    /**
+     * Along every side the sheet looks different from what lies next to it. Returns the colours next to it
+     * (brightness, tint) side by side, or null when some side just goes on.
+     */
+    private fun standsOut(img: Img, q: Quad): List<FloatArray>? {
+        val p = q.points
+        val cx = p.map { it.x }.average().toFloat(); val cy = p.map { it.y }.average().toFloat()
+        val next = ArrayList<FloatArray>()
+        for (i in 0..3) {
+            val a = p[i]; val b = p[(i + 1) % 4]; val len = a.dist(b)
+            var nx = -(b.y - a.y) / len; var ny = (b.x - a.x) / len
+            if ((cx - a.x) * nx + (cy - a.y) * ny < 0) { nx = -nx; ny = -ny }
+            var good = 0; var n = 0
+            // A dark band printed across a page ends before the paper does: the table must show at both ends of the side.
+            var first = 0; var last = 0
+            val light = ArrayList<Float>(); val tint = ArrayList<Float>()
+            for (k in 0 until 30) {
+                val t = 0.02f + 0.96f * k / 29
+                val x = a.x + (b.x - a.x) * t; val y = a.y + (b.y - a.y) * t
+                fun at(o: Float): Int? { val xi = (x + nx * o).roundToInt(); val yi = (y + ny * o).roundToInt(); return if (xi in 0 until img.w && yi in 0 until img.h) img[xi, yi] else null }
+                val outs = listOfNotNull(at(-2f), at(-3f)); val ins = listOfNotNull(at(3f), at(4f), at(5f))
+                if (outs.isEmpty() || ins.isEmpty()) continue
+                n++
+                // Paper between letters is the brightest of the points inside.
+                val paper = ins.maxByOrNull { Img.luma(it) }!!
+                val ol = outs.map { Img.luma(it) }.average().toFloat(); val ot = outs.map { warm(it) }.average().toFloat()
+                light += ol; tint += ot
+                if (abs(Img.luma(paper) - ol) + 1.2f * abs(warm(paper) - ot) > 17) { good++; if (k < 4) first++; if (k > 25) last++ }
+            }
+            // A side at the border of the picture has nothing next to it.
+            if (n <= 8) continue
+            if (good < n * 0.72f || first < 2 || last < 2) return null
+            light.sort(); tint.sort()
+            next += floatArrayOf(light[light.size / 2], tint[tint.size / 2])
+        }
+        return next
+    }
+
+    private fun warm(p: Int) = (p shr 16 and 255) - (p and 255)
+
+    /** The strip between two sheets is the same table that lies around them. */
+    private fun sameTable(l: List<FloatArray>) = l.maxOf { it[0] } - l.minOf { it[0] } < 75 && l.maxOf { it[1] } - l.minOf { it[1] } < 38
+
     private class Edges(val w: Int, val h: Int, val gx: FloatArray, val gy: FloatArray, val s: FloatArray, val lum: FloatArray)
 
     private fun edges(img: Img, close: Int): Edges {
@@ -118,12 +254,11 @@ object Detector {
 
     private fun turn(a: Line, b: Line): Float { val d = abs(a.angle - b.angle); return min(d, 180 - d) }
 
-    /** How much of the side a→b lies on an edge that runs the same way, and whether the inside is brighter. */
-    private fun support(e: Edges, a: Pt, b: Pt, cx: Float, cy: Float, bright: FloatArray): Float {
+    /** How much of the side a→b lies on an edge that runs the same way, and whether its left is brighter. */
+    private fun support(e: Edges, a: Pt, b: Pt, bright: FloatArray): Float {
         val len = a.dist(b)
         val n = max(12, min(48, (len / 3).toInt()))
         val nx = -(b.y - a.y) / len; val ny = (b.x - a.x) / len
-        val inward = if ((cx - a.x) * nx + (cy - a.y) * ny > 0) 1f else -1f
         var sum = 0f; var sign = 0f
         for (k in 0 until n) {
             val t = (k + 0.5f) / n
@@ -136,7 +271,7 @@ object Detector {
                 val dot = e.gx[i] * nx + e.gy[i] * ny
                 if (abs(dot) < 0.88f) continue
                 val v = e.s[i] * (1 - abs(o) * 0.08f)
-                if (v > best) { best = v; bs = if (dot * inward > 0) v else -v }
+                if (v > best) { best = v; bs = if (dot > 0) v else -v }
             }
             sum += best; sign += bs
         }
@@ -146,6 +281,19 @@ object Detector {
 
     private fun search(img: Img): Found? {
         val e = edges(img, 3)
+        var best: Found? = null
+        var bestScore = MIN_SCORE
+        each(e) { quad, mean, low, bright, area ->
+            val score = (0.65f * mean + 0.35f * low + 0.12f * bright) * (0.62f + 0.38f * min(1f, sqrt(area / 0.6f)))
+            if (score > bestScore) { bestScore = score; best = Found(quad, score) }
+        }
+        val f = best ?: return null
+        val clip = f.quad.map { Pt((it.x / (e.w - 1)).coerceIn(0f, 1f), (it.y / (e.h - 1)).coerceIn(0f, 1f)) }
+        return Found(Quad.sorted(clip.points), f.score)
+    }
+
+    /** Every four-sided shape the lines make: support of its sides (mean, weakest), brightness step, part of the picture. */
+    private fun each(e: Edges, use: (Quad, Float, Float, Float, Float) -> Unit) {
         val ls = lines(e)
         val w = e.w; val h = e.h
         val frameArea = w.toFloat() * h
@@ -155,10 +303,10 @@ object Detector {
             if (ls[i].frame && ls[j].frame) continue
             pairs += intArrayOf(i, j)
         }
-        var best: Found? = null
-        var bestScore = MIN_SCORE
         val m = 0.04f
-        val bright = FloatArray(1)
+        val bright = FloatArray(1); val step = FloatArray(1)
+        val count = ls.size
+        val known = FloatArray(count * count * count) { Float.NaN }; val steps = FloatArray(count * count * count)
         for (p in pairs.indices) for (q in p + 1 until pairs.size) {
             val a = ls[pairs[p][0]]; val b = ls[pairs[p][1]]; val c = ls[pairs[q][0]]; val d = ls[pairs[q][1]]
             if (a === c || a === d || b === c || b === d) continue
@@ -177,23 +325,28 @@ object Detector {
             if (min(s1 + s3, s2 + s4) / max(s1 + s3, s2 + s4) < 0.12f) continue
             val cx = (ac.x + bc.x + bd.x + ad.x) / 4; val cy = (ac.y + bc.y + bd.y + ad.y) / 4
             bright[0] = 0f
-            val sides = floatArrayOf(
-                if (c.frame) FRAME else support(e, ac, bc, cx, cy, bright),
-                if (b.frame) FRAME else support(e, bc, bd, cx, cy, bright),
-                if (d.frame) FRAME else support(e, bd, ad, cx, cy, bright),
-                if (a.frame) FRAME else support(e, ad, ac, cx, cy, bright),
-            )
+            fun side(on: Int, from: Int, to: Int, a: Pt, b: Pt): Float {
+                if (ls[on].frame) return FRAME
+                // The same side belongs to many shapes: measured once. The step is kept as seen from its left.
+                val lo = min(from, to); val hi = max(from, to)
+                val key = (on * count + lo) * count + hi
+                if (known[key].isNaN()) { step[0] = 0f; known[key] = if (from < to) support(e, a, b, step) else support(e, b, a, step); steps[key] = step[0] }
+                val p = if (from < to) a else b; val q = if (from < to) b else a
+                val left = (cx - p.x) * -(q.y - p.y) + (cy - p.y) * (q.x - p.x) > 0
+                bright[0] += if (left) steps[key] else -steps[key]
+                return known[key]
+            }
+            val ia = pairs[p][0]; val ib = pairs[p][1]; val ic = pairs[q][0]; val id = pairs[q][1]
+            val s1w = side(ic, ia, ib, ac, bc); if (s1w < 0.12f) continue
+            val s2w = side(ib, ic, id, bc, bd); if (s2w < 0.12f) continue
+            val s3w = side(id, ib, ia, bd, ad); if (s3w < 0.12f) continue
+            val s4w = side(ia, id, ic, ad, ac)
+            val sides = floatArrayOf(s1w, s2w, s3w, s4w)
             val mean = sides.sum() / 4
             val low = sides.min()
             if (mean < 0.3f || low < 0.12f) continue
-            var score = (0.65f * mean + 0.35f * low)
-            score += 0.12f * (abs(bright[0]) / 4)
-            score *= 0.62f + 0.38f * min(1f, sqrt(area / 0.6f))
-            if (score > bestScore) { bestScore = score; best = Found(quad, score) }
+            use(quad, mean, low, abs(bright[0]) / 4, area)
         }
-        val f = best ?: return null
-        val clip = f.quad.map { Pt((it.x / (w - 1)).coerceIn(0f, 1f), (it.y / (h - 1)).coerceIn(0f, 1f)) }
-        return Found(Quad.sorted(clip.points), f.score)
     }
 
     private const val FRAME = 0.34f
