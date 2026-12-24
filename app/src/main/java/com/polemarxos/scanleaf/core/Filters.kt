@@ -12,8 +12,8 @@ object Filters {
     fun apply(src: Img, f: Filter): Img = when (f) {
         Filter.ORIGINAL -> src
         Filter.NO_SHADOWS -> flatten(src, soft = true)
-        Filter.CLEAN -> paper(src).let { curve(flatten(src, false, it), it.pictures) }
-        Filter.GRAY -> paper(src).let { gray(curve(flatten(src, false, it), it.pictures)) }
+        Filter.CLEAN -> paper(src).let { curve(flatten(src, false, it), it.pictures, it.trust) }
+        Filter.GRAY -> paper(src).let { gray(curve(flatten(src, false, it), it.pictures, it.trust)) }
         Filter.BW -> bw(src)
     }
 
@@ -21,7 +21,7 @@ object Filters {
      * The colour of the bare paper across the page: a small copy where ink is painted over by the paper around it.
      * Shadows change slowly, so they stay in it and can be divided out.
      */
-    private class Paper(val w: Int, val h: Int, val c: Array<FloatArray>, val white: FloatArray, val pictures: Float)
+    private class Paper(val w: Int, val h: Int, val c: Array<FloatArray>, val white: FloatArray, val pictures: Float, val trust: Float)
 
     private fun paper(src: Img): Paper {
         val small = src.resize(max(8, src.w * 96 / max(src.w, src.h)), max(8, src.h * 96 / max(src.w, src.h)))
@@ -51,9 +51,17 @@ object Filters {
         // Hardly any bare paper (a page full of pictures): even light is assumed.
         if (found < w * h * 0.04f) for (k in 0..2) c[k].fill(white[k])
         else fill(c, ok, w, h)
-        for (k in 0..2) c[k] = Detector.smooth(c[k], w, h, 4)
+        // Little bare paper (black pages, pictures to the edge): what looks like paper may be a speech bubble or a bright spot
+        // of the drawing. Then the light is hardly evened out, or the drawing would burn out.
+        val pictures = ((0.80f - found / (w * h).toFloat()) / 0.30f).coerceIn(0f, 1f)
+        val some = ((found / (w * h).toFloat() - 0.10f) / 0.20f).coerceIn(0f, 1f) * (1 - 0.85f * pictures)
+        // Bare paper all around is a real margin: then the light can be read from it, however many pictures there are.
+        var rim = 0; var on = 0
+        for (y in 0 until h) for (x in 0 until w) if (min(min(x, w - 1 - x), min(y, h - 1 - y)) in 1..2) { rim++; if (ok[y * w + x]) on++ }
+        val trust = max(some, ((on / max(1, rim).toFloat() - 0.45f) / 0.30f).coerceIn(0f, 1f))
+        for (k in 0..2) { c[k] = Detector.smooth(c[k], w, h, 4); if (trust < 1f) for (i in c[k].indices) c[k][i] = c[k][i] * trust + white[k] * (1 - trust) }
         // 0 = a page of text, 1 = mostly pictures (a comic, a magazine).
-        return Paper(w, h, c, white, ((0.80f - found / (w * h).toFloat()) / 0.30f).coerceIn(0f, 1f))
+        return Paper(w, h, c, white, pictures, trust)
     }
 
     /**
@@ -117,7 +125,7 @@ object Filters {
         val out = Img(src.w, src.h)
         val w = src.w; val h = src.h
         // soft: even light, the paper keeps its own colour. Otherwise the paper becomes white.
-        val top = FloatArray(3) { if (soft) p.white[it] else 250f }
+        val top = FloatArray(3) { if (soft) p.white[it] else 250f * p.trust + min(240f, p.white[it] * 1.10f).coerceAtLeast(p.white[it]) * (1 - p.trust) }
         rows(h) { y ->
             val fy = ((y + 0.5f) * p.h / h - 0.5f).coerceIn(0f, p.h - 1f)
             val y0 = fy.toInt(); val y1 = min(p.h - 1, y0 + 1); val ay = fy - y0
@@ -139,11 +147,11 @@ object Filters {
     }
 
     /** White paper, dark ink: everything near white becomes white, everything near black becomes darker. */
-    private fun curve(src: Img, pictures: Float): Img {
+    private fun curve(src: Img, pictures: Float, trust: Float): Img {
         // Dark drawings keep their detail; faint text on plain paper needs the push.
         val dark = 34f - 28f * pictures; val power = 1.55 - 0.55 * pictures
         val lut = IntArray(256) { i ->
-            val t = ((i - dark) / (234f - dark)).coerceIn(0f, 1f)
+            val t = ((i - dark) / (234f + 21f * (1 - trust) - dark)).coerceIn(0f, 1f)
             (255 * t.toDouble().pow(power)).roundToInt()
         }
         rows(src.h) { y ->

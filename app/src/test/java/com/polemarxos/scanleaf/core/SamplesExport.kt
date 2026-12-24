@@ -44,11 +44,14 @@ class SamplesExport {
             if (f.name.startsWith("book")) {
                 val whole = Detector.exact(img, book = true)
                 line("whole", whole, 0)
-                val (a, b) = Book.split(img, whole?.quad ?: Quad.FULL)
+                val parts = Book.split(img, whole?.quad ?: Quad.FULL); val (a, b) = parts
                 line("left", Detector.Found(a, 1f), 0); line("right", Detector.Found(b, 1f), 0)
+                val sa = Snug.page(img, a, parts.bound[0]); val t5 = System.nanoTime(); val sb = Snug.page(img, b, parts.bound[1]); val t6 = System.nanoTime()
+                line("pageL", Detector.Found(sa, 1f), 0); line("pageR", Detector.Found(sb, 1f), t6 - t5)
                 Warp.page(img, a, 1200).save(File(out, f.nameWithoutExtension + "-left.ppm"))
                 Warp.page(img, b, 1200).save(File(out, f.nameWithoutExtension + "-right.ppm"))
             }
+            else line("snug", found?.let { it.copy(quad = Snug.page(img, it.quad, -1)) }, 0)
             // Looks take time: not for the measuring sets.
             if (File(dir, "truth.txt").exists()) return@forEach
             val page = Warp.page(img, quad, 1600)

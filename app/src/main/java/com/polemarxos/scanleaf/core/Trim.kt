@@ -20,15 +20,28 @@ object Trim {
         val small = photo.shrinkTo(1100)
         val m = Homography.toQuad(quad.scale(small.w.toFloat(), small.h.toFloat()))
         val depth = arrayOfNulls<FloatArray>(4); val paint = arrayOfNulls<IntArray>(4)
-        for (side in 0..3) if (side != bound) { val r = walk(small, m, side); if (r != null) { depth[side] = r.first; paint[side] = r.second } }
+        val table = table(small, quad)
+        for (side in 0..3) if (side != bound) { val r = walk(small, m, side, table, true); if (r != null && r.even) { depth[side] = r.depth; paint[side] = r.color } }
         if (depth.all { it == null }) return 0f
         return paint(photo, quad, depth, paint)
     }
 
-    private fun place(side: Int, s: Double, d: Double) = when (side) { 0 -> s to d; 1 -> 1 - d to s; 2 -> s to 1 - d; else -> d to s }
+    /** [even]: the page has one and the same colour all along the side, so the table can be painted with it. */
+    class Edge(val depth: FloatArray, val color: IntArray, val even: Boolean)
+
+    /** Darkest and lightest colour of the table, seen at the border of the photo; null when the page fills the photo. */
+    fun table(p: Img, quad: Quad): Array<IntArray>? {
+        val back = Homography.toQuad(quad); val l = ArrayList<Int>(); val s = max(2, max(p.w, p.h) / 160)
+        fun add(x: Int, y: Int) { val c = back.inverse(Pt((x + 0.5f) / p.w, (y + 0.5f) / p.h)); if (c.x < -0.03f || c.y < -0.03f || c.x > 1.03f || c.y > 1.03f) l += p[x, y] }
+        for (d in 0..2) { val e = 2 + d * s; for (x in 0 until p.w step s) { add(x, e); add(x, p.h - 1 - e) }; for (y in 0 until p.h step s) { add(e, y); add(p.w - 1 - e, y) } }
+        if (l.size < 120) return null
+        return Array(3) { c -> val v = l.map { it shr (16 - 8 * c) and 255 }.sorted(); intArrayOf(v[v.size / 12], v[v.size * 11 / 12]) }
+    }
+
+    fun place(side: Int, s: Double, d: Double) = when (side) { 0 -> s to d; 1 -> 1 - d to s; 2 -> s to 1 - d; else -> d to s }
 
     /** For every place along a side: how far in the table reaches, and the colour of the paper there. */
-    private fun walk(p: Img, m: Homography, side: Int): Pair<FloatArray, IntArray>? {
+    fun walk(p: Img, m: Homography, side: Int, border: Array<IntArray>?, paint: Boolean = false): Edge? {
         val step = 0.0025; val count = ((OUT + DEEP + 0.03) / step).toInt()
         // Rows from outside to inside; three points across make grain and thin threads quieter.
         val rows = Array(N) { k -> IntArray(count) { i ->
@@ -41,7 +54,7 @@ object Trim {
             if (n == 0) 0 else Img.rgb(r / n, g / n, b / n)
         } }
         val zero = (OUT / step).roundToInt(); val ring = zero * 7 / 10
-        val far = IntArray(N) { -1 }
+        val far = IntArray(N) { -1 }; val dark = BooleanArray(N)
         for (k in 0 until N) {
             // What the table looks like near here: all colours outside of the outline, a little along the side.
             val lo = IntArray(3); val hi = IntArray(3); var some = 0
@@ -52,6 +65,8 @@ object Trim {
                 l.sort(); lo[c] = l[l.size / 12]; hi[c] = l[l.size * 11 / 12]
             }
             if (some < 24) continue
+            // What lies outside here must be the table, not the margin of a page that was cut too small.
+            if (border != null && (0..2).any { c -> val v = (lo[c] + hi[c]) / 2; v < border[c][0] * 0.55f - 25 || v > border[c][1] + 25 }) continue
             // The page throws a shadow on the table: darker is still table.
             fun table(c: Int): Boolean { val r = c shr 16 and 255; val g = c shr 8 and 255; val b = c and 255
                 return r in (lo[0] * 0.55f - 10).toInt()..hi[0] + 12 && g in (lo[1] * 0.55f - 10).toInt()..hi[1] + 12 && b in (lo[2] * 0.55f - 10).toInt()..hi[2] + 12 }
@@ -59,12 +74,17 @@ object Trim {
             var i = 0; var end = -1; var other = 0
             while (i < count) { if (rows[k][i] == 0 || table(rows[k][i])) { other = 0 } else if (++other == 2) { end = i - 1; break }; i++ }
             if (end < 0 || end > ((OUT + DEEP) / step).toInt()) continue
-            // Only next to light paper: at a picture that runs to the edge nobody can tell table from print.
             val inside = (end + 2..min(count - 1, end + 9)).map { rows[k][it] }.sortedBy { Img.luma(it) }
-            val c = inside[inside.size / 2]; val out = (lo[0] + hi[0] + 2 * (lo[1] + hi[1]) + lo[2] + hi[2]) / 8
-            if (Img.luma(c) < 105 || Img.luma(c) - out < 28) continue
+            val c = inside[inside.size / 2]
+            if ((0..2).all { abs((c shr (16 - 8 * it) and 255) - (lo[it] + hi[it]) / 2) < 28 }) continue
+            // Painting needs plain light paper, or plain black, clearly unlike the table. Otherwise it could be a drawing behind a margin that looks like the table.
+            val out = (lo[0] + hi[0] + 2 * (lo[1] + hi[1]) + lo[2] + hi[2]) / 8; val l = Img.luma(c)
+            if (paint && !(l >= 105 && l - out >= 28) && !(l < 60 && out - l >= 50)) continue
+            dark[k] = l < out
             far[k] = end
         }
+        // Black only for a page with a black margin all along this side; dark spots next to a light margin are drawings.
+        if (paint && dark.count { it } < N * 0.75f) for (k in 0 until N) if (dark[k]) far[k] = -1
         if (far.count { it >= 0 } < N * 0.3f) return null
         // The edge of paper is an even line: places that disagree with their neighbours take theirs, gaps are bridged only when short.
         val even = IntArray(N) { k -> val l = (max(0, k - 4)..min(N - 1, k + 4)).map { far[it] }.filter { it >= 0 }.sorted(); if (l.size < 4) -1 else l[l.size * 2 / 5] }
@@ -84,7 +104,11 @@ object Trim {
         for ((a, b) in sure.zipWithNext()) if (b - a in 2..N / 5) for (k in a + 1 until b) { val t = (k - a) / (b - a).toFloat(); depth[k] = depth[a] * (1 - t) + depth[b] * t; color[k] = color[if (t < 0.5f) a else b] }
         if (sure[0] <= N / 16) for (k in 0 until sure[0]) { depth[k] = depth[sure[0]]; color[k] = color[sure[0]] }
         if (sure.last() >= N - 1 - N / 16) for (k in sure.last() + 1 until N) { depth[k] = depth[sure.last()]; color[k] = color[sure.last()] }
-        return depth to color
+        // At a picture that runs to the edge there is no single colour to paint with.
+        val even2 = sure.count { k -> val near = (max(0, k - 14)..min(N - 1, k + 14)).filter { even[it] >= 0 }
+            (0..2).all { c -> val v = near.map { color[it] shr (16 - 8 * c) and 255 }.sorted(); abs((color[k] shr (16 - 8 * c) and 255) - v[v.size / 2]) < 22 } }
+        val all = (0..2).all { c -> val v = sure.map { color[it] shr (16 - 8 * c) and 255 }.sorted(); v[v.size * 9 / 10] - v[v.size / 10] < 75 }
+        return Edge(depth, color, all && even2 > sure.size * 0.8f)
     }
 
     private fun paint(p: Img, quad: Quad, depth: Array<FloatArray?>, color: Array<IntArray?>): Float {

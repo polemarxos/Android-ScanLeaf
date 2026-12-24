@@ -20,6 +20,7 @@ import com.polemarxos.scanleaf.core.Img
 import com.polemarxos.scanleaf.core.Paper
 import com.polemarxos.scanleaf.core.Placed
 import com.polemarxos.scanleaf.core.Quad
+import com.polemarxos.scanleaf.core.Snug
 import com.polemarxos.scanleaf.core.Texts
 import com.polemarxos.scanleaf.core.Warp
 import com.polemarxos.scanleaf.data.Doc
@@ -201,7 +202,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         // What the live picture showed counts when the photo itself shows less.
                         val quads = if (found.isEmpty() || (!chosen && mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
                         val p = store.get(doc)?.page(id) ?: return@withContext
-                        val n = if (mode == Mode.BOOK) Book.split(img, quads[0]).let { divide(doc, p.copy(rotation = it.turn), listOf(it.first, it.second), it.bound) } else divide(doc, p, quads)
+                        val n = if (mode == Mode.BOOK) Book.split(img, quads[0]).let { divide(doc, p.copy(rotation = it.turn), listOf(Snug.page(img, it.first, it.bound[0]), Snug.page(img, it.second, it.bound[1])), it.bound) } else divide(doc, p, quads.map { Snug.page(img, it, -1) })
                         if (n > 1 && cameraDoc == doc && taken > 0) withContext(Dispatchers.Main) { taken += n - 1 }
                     }
                 }

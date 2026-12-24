@@ -29,6 +29,8 @@ for n, t in T.items():
     if not ok: bad[n] = (e, s, t)
 for g, r in sums.items(): print(f"{g:12s} {r[0]}/{r[1]}")
 print("pages", sum(r[0] for g, r in sums.items() if g[0] == "p"), "/", sum(r[1] for g, r in sums.items() if g[0] == "p"), " books", sum(r[0] for g, r in sums.items() if g[0] == "b"), "/", sum(r[1] for g, r in sums.items() if g[0] == "b"))
+v = [(err(dict(L[n]).get("snug"), t[:4]), err(dict(L[n]).get("exact"), t[:4]), n) for n, t in T.items() if n.startswith("page") and n in L]
+if v: print("refit pages: corner error %.4f -> %.4f, worse than 3.5 %%: %d -> %d" % (np.mean([a[1] for a in v]), np.mean([a[0] for a in v]), sum(a[1] > .035 for a in v), sum(a[0] > .035 for a in v)), sorted(v, reverse=True)[:3])
 print("wrong outline:", len(outline), " ".join(outline))
 print("failed:", " ".join(f"{n}({e:.2f})" for n, (e, _, _) in bad.items()))
 if len(sys.argv) > 2 and bad:

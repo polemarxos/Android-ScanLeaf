@@ -36,18 +36,8 @@ object Flatten {
     fun find(photo: Img, quad: Quad, rotation: Int, bound: Bound = Bound.NONE): Curve? {
         val first = Warp.page(photo, quad, 1100).rotate(rotation).let { val h = (it.h * W.toFloat() / it.w).roundToInt(); if (h !in 360..1500) return null; Warp.sample(it, Quad.FULL.scale(it.w.toFloat(), it.h.toFloat()), W, h) }
         val ink = ink(first); val h = first.h
-        val slopes = FloatArray(KNOTS * 2)
-        val start = sharp(ink, h); if (start < 1f) return null
-        var best = start; var good: FloatArray? = null
-        for (round in 0 until 5) {
-            val more = slopes(if (round == 0) ink else bent(ink, h, slopes), h) ?: break
-            for (i in slopes.indices) slopes[i] += more[i]
-            if (slopes.any { abs(it) > 0.6f }) break
-            val s = sharp(bent(ink, h, slopes), h)
-            if (s > best * 1.002f) { best = s; good = slopes.copyOf() } else if (round > 0) break
-        }
-        // Straighter lines show as sharper steps between line and gap. Without a real gain nothing is touched.
-        if (good == null || best < start * 1.03f) return null
+        // A page of pictures has no lines of text, but the frames of the pictures and the edge of the paper.
+        val good = bend(ink, h, false) ?: bend(frames(first), h, true) ?: return null
         val c = offsets(good, h, bound)
         if (c.size !in 0.0025f..0.16f) return null
         // Where the print lies on the flat page.
@@ -59,8 +49,52 @@ object Flatten {
         val from = count.indexOfFirst { it > 8 } - zero; val to = count.indexOfLast { it > 8 } - zero
         val spare = h * 0.012f
         val above = if (from < 0) ((spare - from) / h).coerceAtMost(0.1f) else 0f; val below = if (to > h) ((to - h + spare) / h).coerceAtMost(0.1f) else 0f
-        val light = first.px.filterIndexed { i, _ -> i % 37 == 0 }.sortedBy { Img.luma(it) }
-        return Curve(c.top, c.bottom, above, below, light[light.size * 7 / 10])
+        // The colour of the margin, not of a picture in the middle.
+        val light = ArrayList<Int>(); for (y in h / 50 until h - h / 50 step 5) { light += first[W / 50, y]; light += first[W - 1 - W / 50, y] }; for (x in W / 50 until W - W / 50 step 5) { light += first[x, h / 50]; light += first[x, h - 1 - h / 50] }
+        light.sortBy { Img.luma(it) }
+        return Curve(c.top, c.bottom, above, below, light[light.size / 2])
+    }
+
+    /** Slopes that make the lines of [ink] straight, or null when that gains nothing. */
+    private fun bend(ink: FloatArray, h: Int, frames: Boolean): FloatArray? {
+        val slopes = FloatArray(KNOTS * 2)
+        val start = sharp(ink, h); if (start < 1f) return null
+        var best = start; var good: FloatArray? = null
+        for (round in 0 until 5) {
+            val more = slopes(if (round == 0) ink else bent(ink, h, slopes), h, frames) ?: break
+            for (i in slopes.indices) slopes[i] += more[i]
+            if (slopes.any { abs(it) > 0.6f }) break
+            val s = sharp(bent(ink, h, slopes), h)
+            if (s > best * 1.002f) { best = s; good = slopes.copyOf() } else if (round > 0) break
+        }
+        // Straighter lines show as sharper steps between line and gap. Without a real gain nothing is touched.
+        if (good == null || best < start * (if (frames) 1.10f else 1.03f)) return null
+        // A drawing without frames has no line that runs nearly all across.
+        if (frames && long(bent(ink, h, good), h) < 3) return null
+        return good
+    }
+
+    /** How many lines run across more than half of the page. */
+    private fun long(a: FloatArray, h: Int): Int {
+        var n = 0; var y = 2
+        while (y < h - 2) {
+            val on = (0 until W).count { x -> (-2..2).any { a[(y + it) * W + x] > 0.12f } }
+            if (on > W * 0.62f) { n++; y += 9 } else y++
+        }
+        return n
+    }
+
+    /** Edges that run from left to right, 0..1. */
+    private fun frames(p: Img): FloatArray {
+        val w = p.w; val h = p.h
+        val c = Array(3) { k -> Detector.smooth(FloatArray(w * h) { (p.px[it] shr (16 - 8 * k) and 255).toFloat() }, w, h, 1) }
+        val out = FloatArray(w * h)
+        for (y in 2 until h - 2) for (x in 4 until w - 4) {
+            val i = y * w + x; var best = 0f
+            for (a in c) { val dy = abs(a[i + 2 * w] - a[i - 2 * w]); val dx = abs(a[i + 4] - a[i - 4]); if (dy > 1.6f * dx && dy > best) best = dy }
+            out[i] = ((best - 8f) / 60f).coerceIn(0f, 1f)
+        }
+        return out
     }
 
     /** Print only, 0..1: how much darker than the paper around it. */
@@ -105,7 +139,7 @@ object Flatten {
     }
 
     /** The slope of the lines all over the page, as one even surface: [KNOTS] values for the top, [KNOTS] for the bottom. */
-    private fun slopes(a: FloatArray, h: Int): FloatArray? {
+    private fun slopes(a: FloatArray, h: Int, frames: Boolean): FloatArray? {
         val sw = W / STRIPS
         val rows = Array(STRIPS) { i -> FloatArray(h) { y -> var t = 0f; val o = y * W + i * sw; for (x in 0 until sw) t += a[o + x]; t / sw } }
         val win = 84; val reach = 7
@@ -160,6 +194,8 @@ object Flatten {
         // And they are spread over the page: one stray stroke in a drawing says nothing.
         val good = robust.indices.filter { robust[it] > 0.4f }
         val wide = good.map { xs[it] }.distinct().size; val tall = good.map { (vs[it] * h).toInt() }.distinct().size
+        // Pictures: only the long lines between them count, the drawings themselves go every way.
+        if (frames) return if (agree < 0.25f || good.size < 45 || wide < STRIPS * 2 / 3 || tall < 3) null else sol
         return if (agree < 0.45f || good.size < 70 || wide < STRIPS / 3 || tall < 6) null else sol
     }
 

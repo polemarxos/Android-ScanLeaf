@@ -342,4 +342,35 @@ class CoreTests {
         // Nothing there any more.
         n = 0; while (s.feed(empty, emptyList()).isNotEmpty()) { n++; assertTrue(n < 12) }
     }
+
+    /** A black page full of pictures keeps its light in the clean look; a sheet of text still becomes white. */
+    @Test fun cleanLookKeepsPictures() {
+        val rnd = Random(9); val comic = Img(600, 900); comic.px.fill(Img.rgb(18, 18, 20))
+        for (r in 0..2) for (c in 0..2) for (y in 20 + r * 295..295 + r * 295) for (x in 20 + c * 192..200 + c * 192) {
+            val g = (x * 3 + y * 2) % 130; comic.px[y * 600 + x] = if ((x - 80 - c * 192) * (x - 80 - c * 192) + (y - 70 - r * 295) * (y - 70 - r * 295) < 1600) Img.rgb(214, 210, 200) else Img.rgb(40 + g, 60 + g * (r + 1) / 3, 50 + g * (c + 1) / 3)
+        }
+        fun mean(i: Img) = i.px.map { Img.luma(it) }.average()
+        val before = mean(comic); val out = Filters.apply(Img(600, 900, comic.px.copyOf()), Filter.CLEAN)
+        assertTrue("$before -> ${mean(out)}", mean(out) in before * 0.85..before * 1.15)
+        assertTrue(out.px.count { Img.luma(it) > 250 } < out.px.size * 0.03)
+        val text = Img(600, 900); for (i in text.px.indices) { val x = i % 600; val y = i / 600; val n = rnd.nextInt(-3, 4); text.px[i] = if (y % 30 < 9 && x in 60..540 && x % 13 < 8) Img.rgb(60, 58, 55) else Img.rgb(190 - x / 12 + n, 186 - x / 12 + n, 176 - x / 12 + n) }
+        assertTrue(Filters.apply(text, Filter.CLEAN).px.count { Img.luma(it) > 240 } > text.px.size * 0.6)
+    }
+
+    /** A thick book: the page lies lower than the outline says, and leaves below stick out at its side. Both go, the page stays. */
+    @Test fun pageWithoutLeavesAndTable() {
+        val w = 1000; val h = 1300; val rnd = Random(5); val img = Img(w, h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val c = when {
+                y !in 150..1149 || x < 100 || x > 899 -> 0xC8B8A0
+                x > 850 -> intArrayOf(0xE0E0E0, 0x303030, 0xB0B0B0, 0x202428, 0xF0F0F0, 0x484848)[((x - 851) / 5) % 6]
+                y in 200..1100 && x in 150..800 && (y - 200) % 230 > 14 && (x - 150) % 220 > 12 -> if ((x / 40 + y / 50) % 2 == 0) 0x3A7A58 else 0x9A5030
+                else -> 0x121214
+            }
+            val n = rnd.nextInt(-5, 6); img.px[y * w + x] = Img.rgb(clamp255((c shr 16 and 255) + n), clamp255((c shr 8 and 255) + n), clamp255((c and 255) + n))
+        }
+        fun q(x0: Int, y0: Int, x1: Int, y1: Int) = Quad(Pt(x0 / 1000f, y0 / 1300f), Pt(x1 / 1000f, y0 / 1300f), Pt(x1 / 1000f, y1 / 1300f), Pt(x0 / 1000f, y1 / 1300f))
+        val got = Snug.page(img, q(100, 110, 900, 1200), 3)
+        assertTrue("$got", got.distance(q(100, 150, 851, 1150)) < 0.012f)
+    }
 }
