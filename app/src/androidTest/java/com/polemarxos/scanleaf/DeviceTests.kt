@@ -104,7 +104,7 @@ class DeviceTests {
             s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.CARD; vm.photoTaken(Demo.shot(app.cacheDir), null) }
             until("side 1") { vm.card.size == 1 }
             s.onActivity { vm.photoTaken(Demo.shot(File(app.cacheDir, "b")), null) }; until("corners") { vm.top == Screen.CardCrop }; Thread.sleep(1500); snap("09-card")
-            s.onActivity { vm.finishCard(vm.card.toList()) }; until("card page") { vm.top is Screen.Document && vm.progress == null }; snap("10-card-page")
+            s.onActivity { vm.finishCard((0 until vm.card.size).map { vm.card[it] }) }; until("card page") { vm.top is Screen.Document && vm.progress == null }; snap("10-card-page")
 
             // Book: one photo, two pages.
             s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.BOOK; vm.photoTaken(Demo.shot(app.cacheDir), null); vm.finishCamera() }
