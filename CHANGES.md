@@ -8,6 +8,8 @@
 - Book: one photo becomes two pages, divided at the fold however the phone is held, also for thin booklets where the fold hardly shows
 - Curved lines are made straight: books near the fold, folded letters, paper that does not lie flat; can be switched off for each page
 - Tap on the live picture to choose what to scan: one sheet, a card, a picture; tap again for the next shape there
+- Table that shows at bent edges and round corners of the paper is removed
+- The live outline stays calm: grain, a thumb on the edge or a blurred picture do not make it jump
 - The edges of a page are found on patterned tablecloths, planks and carpets too
 - Comics and magazines: panels and black boxes are not taken for pages, and their colours are kept
 - Several pages in one photo: each sheet becomes its own page; "Split in two" for sheets that touch

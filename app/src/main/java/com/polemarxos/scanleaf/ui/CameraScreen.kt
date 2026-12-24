@@ -85,6 +85,7 @@ import com.polemarxos.scanleaf.core.Img
 import com.polemarxos.scanleaf.core.Picker
 import com.polemarxos.scanleaf.core.Pt
 import com.polemarxos.scanleaf.core.Quad
+import com.polemarxos.scanleaf.core.Steady
 import com.polemarxos.scanleaf.data.Prefs
 import com.polemarxos.scanleaf.data.Store
 import java.io.File
@@ -213,6 +214,8 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
     var camera by remember { mutableStateOf<Camera?>(null) }
     val shutter = remember { AutoShutter() }
     val picker = remember { Picker() }
+    val steady = remember { Steady() }
+    val steadyMode = remember { java.util.concurrent.atomic.AtomicReference(vm.mode) }
     val seen = remember { LongArray(1) }; val round = remember { IntArray(1) }
     val worker = remember { Executors.newSingleThreadExecutor() }
     val capture = remember {
@@ -264,8 +267,9 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                 val main = ContextCompat.getMainExecutor(c)
                 look.setAnalyzer(worker) { shot ->
                     val img = try { small(shot) } finally { shot.close() }
+                    if (steadyMode.getAndSet(vm.mode) != vm.mode) steady.reset()
                     val pick = picker.feed(img)
-                    if (pick != null) { main.execute {
+                    if (pick != null) { steady.reset(); main.execute {
                         // Taken or let go in the meantime.
                         if (closed || picker.quad == null) return@execute
                         frame[0] = img; st.quads = listOf(pick)
@@ -282,15 +286,13 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                     if (many.size > 1) seen[0] = now
                     // One frame that misses a sheet must not make the outline jump.
                     if (many.size < 2 && several && holding) return@setAnalyzer
-                    val found = many.ifEmpty { listOfNotNull(Detector.quick(img, vm.mode == Mode.BOOK)?.quad) }
+                    val calm = steady.feed(img, many.ifEmpty { listOfNotNull(Detector.quick(img, vm.mode == Mode.BOOK)?.quad) })
                     main.execute {
                         if (closed || picker.quad != null) return@execute
                         st.picked = false
                         frame[0] = img
-                        val old = st.quads
-                        val q = found.firstOrNull()
-                        // Calmer outline: follow small movements softly, jump on big ones.
-                        st.quads = if (old.size == found.size) old.zip(found) { o, n -> if (o.distance(n) < 0.05f) Quad.of(o.points.zip(n.points).map { (a, b) -> a * 0.5f + b * 0.5f }) else n } else found
+                        val q = calm.firstOrNull()
+                        st.quads = calm
                         if (!Prefs.value.autoShoot || vm.mode == Mode.CARD && vm.card.size > 1) { st.hold = 0f; return@execute }
                         if (st.shooting) return@execute
                         if (shutter.feed(q, img, System.currentTimeMillis())) st.shoot()

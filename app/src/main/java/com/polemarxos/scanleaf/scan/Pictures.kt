@@ -16,6 +16,7 @@ import com.polemarxos.scanleaf.core.Filters
 import com.polemarxos.scanleaf.core.Flatten
 import com.polemarxos.scanleaf.core.Img
 import com.polemarxos.scanleaf.core.Ink
+import com.polemarxos.scanleaf.core.Trim
 import com.polemarxos.scanleaf.core.Warp
 import com.polemarxos.scanleaf.data.Doc
 import com.polemarxos.scanleaf.data.Page
@@ -77,6 +78,7 @@ object Pictures {
     /** Draws the finished page from its photo again and returns the page with its new size. */
     fun render(store: Store, doc: String, p: Page): Page {
         val src = decode(store.photo(doc, p.id), PHOTO_SIDE).toImg()
+        Trim.clean(src, p.quad, p.bound)
         // The bound side turns with the page.
         val side = when (if (p.bound < 0) -1 else (p.bound + p.rotation / 90) % 4) { 1 -> Flatten.Bound.RIGHT; 3 -> Flatten.Bound.LEFT; else -> Flatten.Bound.NONE }
         val curve = if (p.flat) Flatten.find(src, p.quad, p.rotation, side) else null
@@ -91,6 +93,7 @@ object Pictures {
     /** Small versions with every filter, for the choice under the page. */
     fun previews(store: Store, doc: String, p: Page, side: Int = 260): List<Pair<Filter, Bitmap>> {
         val src = decode(store.photo(doc, p.id), 1200).toImg()
+        Trim.clean(src, p.quad, p.bound)
         val base = Warp.page(src, p.quad, 900).rotate(p.rotation)
         return Filter.entries.map { f -> f to Filters.apply(Img(base.w, base.h, base.px.copyOf()), f).shrinkTo(side).toBitmap() }
     }

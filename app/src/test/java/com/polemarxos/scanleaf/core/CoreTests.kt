@@ -311,4 +311,35 @@ class CoreTests {
             assertTrue(Flatten.find(flat, Quad.FULL, 0).let { it == null || it.size < 0.006f })
         }
     }
+
+    /** A bent upper edge and a round corner show table; it is painted like paper, and the print stays. */
+    @Test fun paintsTableAway() {
+        for (table in listOf(0x5A3A28, 0x26282A)) {
+            val w = 900; val h = 1200; val rnd = Random(3); val img = Img(w, h); val black = ArrayList<Int>()
+            fun paper(x: Int, y: Int): Boolean { val u = (x - 100) / 700f; val bend = 100 + 26 * (4 * u * (1 - u)); val dx = x - 760; val dy = y - 1060; return x in 100..800 && y > bend && y < 1100 && !(dx > 0 && dy > 0 && dx * dx + dy * dy > 1600) }
+            for (y in 0 until h) for (x in 0 until w) {
+                val on = paper(x, y); val print = on && y in 160..1040 && x in 150..750 && y % 24 < 9 && x % 17 < 11
+                if (print) black += y * w + x
+                val c = if (print) 0x282828 else if (on) 0xECEAE4 else table; val n = rnd.nextInt(-5, 6)
+                img.px[y * w + x] = Img.rgb(clamp255((c shr 16 and 255) + n), clamp255((c shr 8 and 255) + n), clamp255((c and 255) + n))
+            }
+            val q = Quad(Pt(100f / w, 100f / h), Pt(800f / w, 100f / h), Pt(800f / w, 1100f / h), Pt(100f / w, 1100f / h)); val old = img.px.copyOf()
+            assertTrue(Trim.clean(img, q) > 0.005f)
+            val page = Warp.page(img, q, 1000); val dark = (0 until page.h).sumOf { y -> (0 until page.w).count { x -> (x < 25 || y < 40 || x > page.w - 25 || y > page.h - 40) && Img.luma(page[x, y]) < 170 } }
+            assertTrue("table left: $dark", dark < 60)
+            assertTrue(black.all { img.px[it] == old[it] })
+        }
+    }
+
+    /** One bad picture among good ones does not move the live outline; a new page is taken after a few pictures. */
+    @Test fun liveOutlineIsCalm() {
+        val q = Quad(Pt(0.2f, 0.2f), Pt(0.8f, 0.2f), Pt(0.8f, 0.8f), Pt(0.2f, 0.8f)); val bad = Quad(Pt(0.2f, 0.2f), Pt(0.8f, 0.2f), Pt(0.8f, 0.5f), Pt(0.2f, 0.5f))
+        val empty = Img(240, 320).also { it.px.fill(-0x777778) }
+        val s = Steady(); assertTrue(s.feed(empty, emptyList()).isEmpty())
+        repeat(6) { s.feed(empty, listOf(q)) }
+        for (f in listOf(listOf(bad), emptyList(), listOf(q), listOf(bad), listOf(q))) assertTrue(s.feed(empty, f).single().distance(q) < 0.01f)
+        var n = 0; while (s.feed(empty, listOf(bad)).single().distance(bad) > 0.01f) { n++; assertTrue(n < 8) }
+        // Nothing there any more.
+        n = 0; while (s.feed(empty, emptyList()).isNotEmpty()) { n++; assertTrue(n < 12) }
+    }
 }

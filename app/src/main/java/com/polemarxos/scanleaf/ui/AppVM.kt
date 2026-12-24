@@ -194,7 +194,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         val b = Pictures.decode(f, Pictures.PHOTO_SIDE)
                         Pictures.saveJpeg(b, f, 90)
                         val img = b.toImg()
-                        val found = if (chosen && live.isNotEmpty()) listOf(Detector.chosen(img, live[0])) else if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img, mode == Mode.BOOK)?.quad)
+                        var found = if (chosen && live.isNotEmpty()) listOf(Detector.chosen(img, live[0])) else if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img, mode == Mode.BOOK)?.quad)
+                        // The photo shows another shape than the calm live outline that the user saw: that one is taken, when it is in the photo.
+                        val seen = live.singleOrNull()
+                        if (!chosen && seen != null && found.size < 2 && found.firstOrNull()?.let { it.distance(seen) > 0.09f } == true) Detector.follow(img.shrinkTo(1100), seen)?.let { found = listOf(Detector.chosen(img, it)) }
                         // What the live picture showed counts when the photo itself shows less.
                         val quads = if (found.isEmpty() || (!chosen && mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
                         val p = store.get(doc)?.page(id) ?: return@withContext
