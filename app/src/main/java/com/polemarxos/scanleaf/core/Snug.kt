@@ -92,6 +92,10 @@ object Snug {
             var n = 0; for (b in 0 until blocks) { val xx = x + ((b / (blocks - 1f) - 0.5f) * s).roundToInt(); if (xx in 0 until w && peak[b][xx]) n++ }
             val f = n / blocks.toFloat(); if (f > sup[x] || (f == sup[x] && abs(s) < abs(lean[x]))) { sup[x] = f; lean[x] = s }
         }
+        fun cut(x: Int, lean: Int): Quad {
+            val u = at((x - lean / 2.0) / w, 0.0); val z = at((x + lean / 2.0) / w, 1.0)
+            return when (outer) { 1 -> Quad(quad.tl, u, z, quad.bl); 3 -> Quad(z, quad.tr, quad.br, u); 0 -> Quad(u, z, quad.br, quad.bl); else -> Quad(quad.tl, quad.tr, u, z) }
+        }
         val lines = ArrayList<Int>()
         for (x in (0 until w).sortedByDescending { sup[it] }) { if (sup[x] < 0.62f) break; if (lines.none { abs(it - x) < 3 }) lines += x }
         lines.sort()
@@ -106,10 +110,43 @@ object Snug {
             val more = lines.count { it > x && it <= x + 58 && it < w - 3 }
             val before = (x - 14 until x - 3).map { change[it] }.sorted()
             if ((before[before.size / 2] < 20 && more >= 2) || more >= 4) {
-                val u = at((x - 1 - lean[x] / 2.0) / w, 0.0); val z = at((x - 1 + lean[x] / 2.0) / w, 1.0)
-                return when (outer) { 1 -> Quad(quad.tl, u, z, quad.bl); 3 -> Quad(z, quad.tr, quad.br, u); 0 -> Quad(u, z, quad.br, quad.bl); else -> Quad(quad.tl, quad.tr, u, z) }
+                return cut(x - 1, lean[x])
             }
         }
-        return null
+        return afterMargin(c, w, h, blocks)?.let { cut(it.first, it.second) }
+    }
+
+    /**
+     * Speckled or slanted leaves show no clear lines. But the page ends with a plain margin, and from there on to the side
+     * nothing is plain any more. Column in the middle of the height and how far it leans, or null.
+     */
+    private fun afterMargin(c: Array<FloatArray>, w: Int, h: Int, blocks: Int): Pair<Int, Int>? {
+        val rows = h / blocks
+        val mean = Array(3) { Array(blocks) { FloatArray(w) } }; val rough = Array(blocks) { FloatArray(w) }
+        for (k in 0..2) for (b in 0 until blocks) for (x in 0 until w) {
+            var t = 0f; var tt = 0f; for (r in 0 until rows) { val v = c[k][(b * rows + r) * w + x]; t += v; tt += v * v }
+            mean[k][b][x] = t / rows; rough[b][x] += max(0f, tt / rows - (t / rows) * (t / rows)) / 3
+        }
+        var best: Pair<Int, Int>? = null; var most = 0f; val change = FloatArray(w)
+        for (s in -40..40 step 2) {
+            for (x in 0 until w) {
+                var n = 0; var ro = 0f; val t = FloatArray(3); val tt = FloatArray(3)
+                for (b in 0 until blocks) { val xx = x + ((b / (blocks - 1f) - 0.5f) * s).roundToInt(); if (xx !in 0 until w) continue; n++; ro += rough[b][xx]; for (k in 0..2) { val v = mean[k][b][xx]; t[k] += v; tt[k] += v * v } }
+                change[x] = if (n < blocks * 0.6f) Float.NaN else sqrt(ro / n + (0..2).sumOf { max(0f, tt[it] / n - (t[it] / n) * (t[it] / n)).toDouble() }.toFloat() / 3)
+            }
+            // At least 3 % of the page, or it is only the rim of the outline.
+            for (x in w / 2..w * 5 / 6) {
+                var top = 0f; var sum = 0f; for (i in x - 13 until x - 1) { val v = change[i]; if (v.isNaN()) { top = 99f; break }; top = max(top, v); sum += v }
+                if (top >= 13f) continue
+                sum /= 12
+                var o = 0f; for (i in x + 2 until x + 10) o += change[i]; o /= 8
+                if (o.isNaN() || o <= 19f || o <= 2 * sum || o - 1.5f * sum <= most) continue
+                // A plain strip further out is the real margin: then this was only a gap between pictures.
+                var plain = false; var i = x + 2
+                while (i + 8 <= w - 3 && !plain) { var t = 0f; for (j in i until i + 8) t += change[j]; if (t / 8 < 15f) plain = true; i++ }
+                if (!plain) { most = o - 1.5f * sum; best = x to s }
+            }
+        }
+        return best
     }
 }
