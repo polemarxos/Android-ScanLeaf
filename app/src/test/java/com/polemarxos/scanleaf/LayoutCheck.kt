@@ -76,9 +76,9 @@ open class LayoutCheck {
             }
             vm.mode = Mode.PAGE; vm.taken = 0
             screen("camera-two") { CameraControls(vm, h, CameraState().apply { quads = Demo.pair }) { Image(Demo.pairPhoto().asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
-            vm.firstShot = AppVM.Shot(java.io.File("x"), emptyList(), false)
+            com.polemarxos.scanleaf.data.Prefs.update { it.copy(glare = true) }
             screen("camera-second") { CameraControls(vm, h, CameraState().apply { quads = Demo.pair.take(1) }) { Image(Demo.pairPhoto().asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
-            vm.firstShot = null
+            com.polemarxos.scanleaf.data.Prefs.update { it.copy(glare = false) }
             screen("camera-picked") { CameraControls(vm, h, CameraState().apply { quads = Demo.pair.take(1); picked = true }) { Image(Demo.pairPhoto().asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
             screen("doc") { DocScreen(vm, h, "d2") }
             screen("doc-selected") { DocScreen(vm, h, "d2", setOf("d2p1", "d2p2")) }

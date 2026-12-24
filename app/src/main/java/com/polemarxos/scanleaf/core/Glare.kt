@@ -20,6 +20,9 @@ object Glare {
                 val two = plain(small, r); var s = 0f; var both = 0f
                 // The light and drawing as a whole, or the print alone: strong shine upsets the first, large black areas the second.
                 for (k in 0..1) { var t = 0f; for (i in one[k].indices) t += one[k][i] * two[k][i]; s = max(s, t / one[k].size); both += t / one[k].size }
+                // People hold the phone the same way for both photos: another direction must be clearly better.
+                val turn = (r.tr.x - r.tl.x) * (qa.tr.x - qa.tl.x) + (r.tr.y - r.tl.y) * (qa.tr.y - qa.tl.y); val level = abs((r.tr.x - r.tl.x) * (qa.tr.y - qa.tl.y) - (r.tr.y - r.tl.y) * (qa.tr.x - qa.tl.x))
+                if (turn > level) both += 0.35f
                 if (s > 0.42f && both > most) { most = both; best = r }
                 r = Quad(r.tr, r.br, r.bl, r.tl)
             }

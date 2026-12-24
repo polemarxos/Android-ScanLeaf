@@ -10,7 +10,7 @@
 - Tap on the live picture to choose what to scan: one sheet, a card, a picture; tap again for the next shape there
 - Thick books: every page gets its own outline, and the leaves below that stick out at the side are cut off
 - Comics: bent pages are made straight along the frames of the pictures, and the clean look keeps their light
-- Reflections on glossy paper are taken out with a second photo from a slightly different angle: for every page (button in the camera) or later for one page (page menu); can be undone
+- Reflections on glossy paper are taken out of the photo: for every page (button in the camera) or later for one page (page menu); can be undone. A second photo from a slightly different angle also brings back words that the shine had burnt white
 - New look Enhanced: stronger colours and detail; Clean makes print sharper too
 - The button takes the photo as standard. Automatic photo is there as before, but now it focuses on the page first and keeps the sharper of two photos
 - Table that shows at bent edges and round corners of the paper is removed

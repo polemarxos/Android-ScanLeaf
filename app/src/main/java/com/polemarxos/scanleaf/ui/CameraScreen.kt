@@ -155,8 +155,8 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                     .background(if (s.autoShoot) Mint else Color(0xFF2E363B)).clickable(role = Role.Switch) { Prefs.update { it.copy(autoShoot = !it.autoShoot) } }
                     .padding(horizontal = 16.dp, vertical = 8.dp), color = if (s.autoShoot) Color(0xFF00351F) else Color.White, style = MaterialTheme.typography.labelLarge)
             }
-            if (vm.mode != Mode.CARD && vm.glareFor == null) IconButton(onClick = { if (s.glare) vm.skipSecond(); Prefs.update { it.copy(glare = !it.glare) } }) {
-                Icon(Icons.Default.Flare, stringResource(R.string.glare_two), Modifier.clip(CircleShape).background(if (s.glare) Mint else Color.Transparent).padding(4.dp), tint = if (s.glare) Color(0xFF00351F) else Color.White)
+            if (vm.mode != Mode.CARD && vm.glareFor == null) IconButton(onClick = { Prefs.update { it.copy(glare = !it.glare) } }) {
+                Icon(Icons.Default.Flare, stringResource(R.string.glare_page), Modifier.clip(CircleShape).background(if (s.glare) Mint else Color.Transparent).padding(4.dp), tint = if (s.glare) Color(0xFF00351F) else Color.White)
             }
             IconButton(onClick = { st.torch = !st.torch }, enabled = st.hasTorch) {
                 Icon(if (st.torch) Icons.Default.FlashOn else Icons.Default.FlashOff, stringResource(R.string.light), tint = if (st.torch) Mint else Color.White.copy(alpha = if (st.hasTorch) 1f else 0.3f))
@@ -179,9 +179,8 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
             }
             val hint = when {
                 vm.glareFor != null -> stringResource(R.string.glare_again)
-                vm.firstShot != null -> stringResource(R.string.glare_second)
                 st.picked -> stringResource(R.string.picked_hint)
-                s.glare && vm.mode != Mode.CARD -> stringResource(R.string.glare_first)
+                s.glare && vm.mode != Mode.CARD && vm.taken == 0 -> stringResource(R.string.glare_on)
                 vm.mode == Mode.CARD -> stringResource(if (vm.card.isEmpty()) R.string.card_front else R.string.card_back)
                 vm.mode == Mode.BOOK -> stringResource(R.string.book_hint)
                 st.quads.size > 1 -> pluralStringResource(R.plurals.pages, st.quads.size, st.quads.size)
@@ -197,7 +196,7 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                 for ((m, id) in listOf(Mode.CARD to R.string.mode_card, Mode.PAGE to R.string.mode_page, Mode.BOOK to R.string.mode_book)) {
                     val on = vm.mode == m
                     Text(stringResource(id), Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                        .clickable(role = Role.Tab) { if (!on) { vm.skipSecond(); vm.mode = m; vm.card.clear() } }.padding(horizontal = 14.dp, vertical = 7.dp),
+                        .clickable(role = Role.Tab) { if (!on) { vm.mode = m; vm.card.clear() } }.padding(horizontal = 14.dp, vertical = 7.dp),
                         color = if (on) Mint else Color.White, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -212,9 +211,7 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                     .clickable(enabled = !st.shooting, role = Role.Button) { st.shoot() }.semantics { contentDescription = label })
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     val n = if (vm.mode == Mode.CARD) vm.card.size else vm.taken
-                    // The second photo can be left out.
-                    if (vm.firstShot != null) androidx.compose.material3.TextButton(onClick = { vm.skipSecond() }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text(stringResource(R.string.skip), color = Mint, maxLines = 1, softWrap = false) }
-                    else if (n > 0) Row(Modifier.clip(RoundedCornerShape(26.dp)).background(Mint).clickable(role = Role.Button, onClick = done).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (n > 0) Row(Modifier.clip(RoundedCornerShape(26.dp)).background(Mint).clickable(role = Role.Button, onClick = done).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Check, stringResource(R.string.done), Modifier.size(22.dp), tint = Color(0xFF00351F))
                         Text("$n", Modifier.padding(start = 6.dp), color = Color(0xFF00351F), fontWeight = FontWeight.Bold)
                     }
@@ -315,7 +312,7 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                         if (closed || picker.quad == null) return@execute
                         frame[0] = img; st.quads = listOf(pick)
                         if (!st.picked) { st.picked = true; shutter.reset() }
-                        if (!Prefs.value.autoShoot || st.shooting || vm.firstShot != null || vm.glareFor != null) { st.hold = 0f; return@execute }
+                        if (!Prefs.value.autoShoot || st.shooting || vm.glareFor != null) { st.hold = 0f; return@execute }
                         if (shutter.feed(pick, img, System.currentTimeMillis())) st.shootCalm()
                         st.hold = shutter.progress
                     }; return@setAnalyzer }
@@ -334,7 +331,7 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                         frame[0] = img
                         val q = calm.firstOrNull()
                         st.quads = calm
-                        if (!Prefs.value.autoShoot || vm.firstShot != null || vm.glareFor != null || vm.mode == Mode.CARD && vm.card.size > 1) { st.hold = 0f; return@execute }
+                        if (!Prefs.value.autoShoot || vm.glareFor != null || vm.mode == Mode.CARD && vm.card.size > 1) { st.hold = 0f; return@execute }
                         if (st.shooting) return@execute
                         if (shutter.feed(q, img, System.currentTimeMillis())) st.shootCalm()
                         st.hold = shutter.progress

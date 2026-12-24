@@ -400,6 +400,9 @@ class CoreTests {
         val clean = photo(qa, 9f, 0f, 1f); val a = photo(qa, 0.35f, 0f, 1f); val b = photo(qb, 0.55f, 0.012f, 0.9f)
         // Compared small: the light counts, not the rims of single dots.
         fun off(p: Img): Float { val x = Warp.page(p, qa, 800).shrinkTo(80); val y = Warp.page(clean, qa, 800).shrinkTo(80); var t = 0L; for (i in x.px.indices) t += abs(Img.luma(x.px[i]) - Img.luma(y.px[i])); return t / x.px.size.toFloat() }
+        // With this one photo alone the shine goes, but what it burnt white stays lost. A page without shine stays as it is.
+        val alone = Img(a.w, a.h, a.px.copyOf()); val share = Shine.clean(alone, listOf(qa)); assertTrue("$share: ${off(a)} -> ${off(alone)}", share > 0.01f && off(alone) < off(a) * 0.85f)
+        val same = Img(clean.w, clean.h, clean.px.copyOf()); assertEquals(0f, Shine.clean(same, listOf(qa)), 0f); assertArrayEquals(clean.px, same.px)
         val before = off(a); val found = Glare.match(a, qa, b, listOf(Quad(qb.tr, qb.br, qb.bl, qb.tl))); assertNotNull(found); assertTrue("$found", found!!.distance(qb) < 0.01f)
         val part = Glare.merge(a, qa, b, found); val after = off(a)
         assertTrue("$part: $before -> $after", part in 0.03f..0.4f && after < before * 0.35f)

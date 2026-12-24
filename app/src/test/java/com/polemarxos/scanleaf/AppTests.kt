@@ -134,12 +134,21 @@ class AppTests {
         for (k in en.keys) assertEquals(k, Regex("%\\d\\$\\w").findAll(en[k]!!).map { it.value }.toSet(), Regex("%\\d\\$\\w").findAll(el[k]!!).map { it.value }.toSet())
     }
 
-    /** Two photos against reflections: one page comes out of them, the shine is gone, and the first photo can be brought back. Also later, for a finished page. */
-    @Test fun twoPhotosMakeOnePage() {
+    /** Reflections go out of one photo while scanning, and later from the menu with the same or with another photo; the first photo can be brought back. */
+    @Test fun reflectionsGoAway() {
         fun shot(at: Float): File {
-            val b = Pictures.decode(store.photo("d1", store.get("d1")!!.pages[0].id), 1600).copy(Bitmap.Config.ARGB_8888, true)
-            val x = at * b.width; val r = b.width * 0.035f
-            android.graphics.Canvas(b).drawRect(x - r, 0f, x + r, b.height.toFloat(), android.graphics.Paint().apply { color = android.graphics.Color.WHITE })
+            // A dark comic page with four rows of pictures on a light table.
+            val b = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888); val cv = android.graphics.Canvas(b); val rnd = java.util.Random(5); val ink = android.graphics.Paint()
+            cv.drawColor(android.graphics.Color.rgb(205, 190, 170)); ink.color = android.graphics.Color.rgb(16, 14, 14); cv.drawRect(130f, 140f, 1070f, 1460f, ink)
+            for (y in 0..3) for (x in 0..2) for (k in 0..39) {
+                val l = 170f + x * 295; val t = 180f + y * 315; val u = if (k == 0) l else l + rnd.nextInt(200); val v = if (k == 0) t else t + rnd.nextInt(230)
+                ink.color = android.graphics.Color.rgb(20 + rnd.nextInt(130), 20 + rnd.nextInt(130), 20 + rnd.nextInt(130)); cv.drawRect(u, v, if (k == 0) l + 270 else u + 70, if (k == 0) t + 290 else v + 60, ink)
+            }
+            val c = at * b.width; val r = b.width * 0.03f
+            for (y in 0 until b.height) for (x in (c - 4 * r).toInt().coerceAtLeast(0)..(c + 4 * r).toInt().coerceAtMost(b.width - 1)) {
+                val d = (x - c) / r; val add = (330 * kotlin.math.exp(-d * d)).toInt(); val p = b.getPixel(x, y)
+                b.setPixel(x, y, android.graphics.Color.rgb(minOf(255, android.graphics.Color.red(p) + add), minOf(255, android.graphics.Color.green(p) + add), minOf(255, android.graphics.Color.blue(p) + add)))
+            }
             return File(app.cacheDir, "s$at.jpg").also { Pictures.saveJpeg(b, it, 95) }
         }
         fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 60_000; while (!ok()) { assertTrue("waited for $what", System.currentTimeMillis() < end); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(20) } }
@@ -148,17 +157,18 @@ class AppTests {
         com.polemarxos.scanleaf.data.Prefs.setForTest(com.polemarxos.scanleaf.data.Settings(autoText = false, glare = true, sheets = false))
         val vm = com.polemarxos.scanleaf.ui.AppVM(app)
         vm.startCamera(null); val before = vm.store.docs.value.size
-        vm.photoTaken(shot(0.40f)); assertEquals(0, vm.taken); assertTrue(vm.firstShot != null)
-        vm.photoTaken(shot(0.60f)); assertEquals(1, vm.taken); assertTrue(vm.firstShot == null)
+        vm.photoTaken(shot(0.40f)); assertEquals(1, vm.taken)
         val doc = vm.cameraDoc!!; until("page") { vm.store.get(doc)?.pages?.singleOrNull()?.let { it.rev > 0 && it.id !in vm.working } == true }
         assertEquals(before + 1, vm.store.docs.value.size)
         val id = vm.store.get(doc)!!.pages[0].id; assertTrue(vm.store.before(doc, id).exists()); val clean = shine(vm, doc, id)
         val rev = vm.store.get(doc)!!.pages[0].rev; vm.undoGlare(doc, id); until("undo") { vm.store.get(doc)!!.pages[0].rev > rev && id !in vm.working }
         val old = shine(vm, doc, id); assertTrue("$old -> $clean", old > 100 && clean < old / 4); assertTrue(!vm.store.before(doc, id).exists())
-        // The same from the menu of the page.
-        val r2 = vm.store.get(doc)!!.pages[0].rev; vm.startGlare(doc, id); vm.photoTaken(shot(0.60f)); until("second photo") { vm.store.get(doc)!!.pages[0].rev > r2 && id !in vm.working }
-        assertTrue(shine(vm, doc, id) < old / 4); assertEquals(1, vm.store.get(doc)!!.pages.size)
-        // Without a second photo the first one still becomes a page.
-        vm.startCamera(doc); vm.photoTaken(shot(0.40f)); vm.finishCamera(); until("single") { vm.store.get(doc)!!.pages.size == 2 && vm.store.get(doc)!!.pages.all { it.rev > 0 } }
+        // From the menu of the page, with its own photo.
+        fun rev() = vm.store.get(doc)!!.pages[0].rev
+        val r2 = rev(); vm.removeGlare(doc, id); until("menu") { rev() > r2 && id !in vm.working }
+        assertTrue(shine(vm, doc, id) < old / 4); assertTrue(vm.store.before(doc, id).exists())
+        // Better with a second photo, which works on the first one as it was taken.
+        val r3 = rev(); vm.startGlare(doc, id); vm.photoTaken(shot(0.60f)); until("second photo") { rev() > r3 && id !in vm.working }
+        shine(vm, doc, id).let { assertTrue("$old -> $it", it < old / 4) }; assertEquals(1, vm.store.get(doc)!!.pages.size); assertTrue(vm.store.before(doc, id).exists())
     }
 }

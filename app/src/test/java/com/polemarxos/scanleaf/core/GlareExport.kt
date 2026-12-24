@@ -17,6 +17,11 @@ class GlareExport {
             val t0 = System.nanoTime(); val qb = Glare.match(a, qa, b, if (c != null) listOf(q(c.drop(8))) else listOfNotNull(Detector.exact(b)?.quad))
             val part = if (qb == null) -2f else Glare.merge(a, qa, b, qb); log.append("$n $part ${(System.nanoTime() - t0) / 1_000_000} ms\n"); a.save(File(out, "$n.ppm"))
         }
+        // Every photo alone; for those without shine it must be 0.
+        for (f in File(dir).listFiles()!!.filter { it.name.endsWith(".ppm") && !it.name.endsWith("-2.ppm") }.sorted()) {
+            val p = load(f); val q = Detector.exact(p)?.quad ?: Quad.FULL; val t1 = System.nanoTime(); val part = Shine.clean(p, listOf(q))
+            log.append("alone ${f.name} $part ${(System.nanoTime() - t1) / 1_000_000} ms\n"); if (part > 0f || Shine.clean(p, listOf(q), true) > 0f) p.save(File(out, f.name.removeSuffix(".ppm") + if (part > 0f) "-alone.ppm" else "-asked.ppm"))
+        }
         File(out, "log.txt").writeText(log.toString()); print(log)
     }
 }

@@ -21,6 +21,7 @@ import com.polemarxos.scanleaf.core.Img
 import com.polemarxos.scanleaf.core.Paper
 import com.polemarxos.scanleaf.core.Placed
 import com.polemarxos.scanleaf.core.Quad
+import com.polemarxos.scanleaf.core.Shine
 import com.polemarxos.scanleaf.core.Snug
 import com.polemarxos.scanleaf.core.Texts
 import com.polemarxos.scanleaf.core.Warp
@@ -144,7 +145,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var taken by mutableStateOf(0)
     val card = mutableStateListOf<CardSide>()
 
-    fun startCamera(doc: String?) { firstShot = null; glareFor = null; cameraDoc = doc; taken = 0; card.clear(); mode = Mode.PAGE; open(Screen.Camera) }
+    fun startCamera(doc: String?) { glareFor = null; cameraDoc = doc; taken = 0; card.clear(); mode = Mode.PAGE; open(Screen.Camera) }
 
     private fun newDoc(folder: String = currentFolder ?: ""): Doc {
         val now = System.currentTimeMillis()
@@ -152,12 +153,16 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         return store.put(Doc(Store.newId(), s(R.string.new_title, date), folder, now))
     }
 
-    /** The first of two photos against reflections, waiting for the second. */
-    var firstShot by mutableStateOf<Shot?>(null)
     /** A finished page that gets a second photo. */
     var glareFor by mutableStateOf<Pair<String, String>?>(null)
-    class Shot(val photo: File, val live: List<Quad>, val chosen: Boolean)
-    val twoShots get() = glareFor == null && Prefs.value.glare && mode != Mode.CARD
+
+    /** Takes the reflections out of a finished page with its own photo. */
+    fun removeGlare(doc: String, id: String) = redraw(doc, id) {
+        val p = store.get(doc)!!.page(id)!!; val photo = store.photo(doc, id); val img = Pictures.decode(photo, Pictures.PHOTO_SIDE).toImg()
+        if (Shine.clean(img, listOf(p.quad), asked = true) <= 0f) throw Told(R.string.glare_none)
+        store.before(doc, id).let { if (!it.exists()) photo.copyTo(it) }
+        Pictures.saveJpeg(img.toBitmap(), photo, 93)
+    }
 
     /** Another photo of this page, from a slightly different angle, takes the reflections out. */
     fun startGlare(doc: String, id: String) { startCamera(doc); mode = Mode.PAGE; glareFor = doc to id }
@@ -180,21 +185,21 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                     old.delete()
                 } }
                 autoRead(doc)
-            } catch (e: NoMatch) { say(R.string.glare_failed) } catch (e: Throwable) { fail(e) } finally { working -= id }
+            } catch (e: Told) { say(e.text) } catch (e: Throwable) { fail(e) } finally { working -= id }
         }
     }
-    private class NoMatch : Exception()
+    private class Told(val text: Int) : Exception()
 
     private fun secondPhoto(doc: String, id: String, f: File) = redraw(doc, id) {
         try {
             val p = store.get(doc)!!.page(id)!!; val photo = store.photo(doc, id)
-            val a = Pictures.decode(photo, Pictures.PHOTO_SIDE).toImg(); val b = Pictures.decode(f, Pictures.PHOTO_SIDE).toImg()
+            val a = Pictures.decode(store.before(doc, id).takeIf { it.exists() } ?: photo, Pictures.PHOTO_SIDE).toImg(); val b = Pictures.decode(f, Pictures.PHOTO_SIDE).toImg()
             // The new photo may show this page alone or the whole open book.
             val found = ArrayList<Quad>(); Detector.exact(b)?.let { found += it.quad }
             val book = Detector.exact(b, true)?.quad ?: Quad.FULL
             found += book; Book.split(b, book).let { found += it.first; found += it.second }
-            val q = Glare.match(a, p.quad, b, found) ?: throw NoMatch()
-            if (Glare.merge(a, p.quad, b, q) < 0) throw NoMatch()
+            val q = Glare.match(a, p.quad, b, found) ?: throw Told(R.string.glare_failed)
+            if (Glare.merge(a, p.quad, b, q) < 0) throw Told(R.string.glare_failed)
             store.before(doc, id).let { if (!it.exists()) photo.copyTo(it) }
             Pictures.saveJpeg(a.toBitmap(), photo, 93)
         } finally { f.delete() }
@@ -203,15 +208,10 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     /** [chosen]: [live] holds the one shape the user tapped. */
     fun photoTaken(f: File, live: List<Quad> = emptyList(), chosen: Boolean = false) {
         glareFor?.let { (doc, id) -> glareFor = null; if (top == Screen.Camera) stack.removeAt(stack.lastIndex); secondPhoto(doc, id, f); return }
-        if (twoShots && firstShot == null) { firstShot = Shot(f, live, chosen); return }
-        firstShot?.let { one -> firstShot = null; take(one.photo, one.live, one.chosen, f); return }
-        take(f, live, chosen, null)
+        take(f, live, chosen)
     }
 
-    /** Goes on with the first photo alone. */
-    fun skipSecond() { firstShot?.let { one -> firstShot = null; take(one.photo, one.live, one.chosen, null) } }
-
-    private fun take(f: File, live: List<Quad>, chosen: Boolean, second: File?) {
+    private fun take(f: File, live: List<Quad>, chosen: Boolean) {
         if (mode == Mode.CARD) {
             viewModelScope.launch {
                 val q = withContext(Dispatchers.Default) { runCatching { val img = Pictures.decode(f, 1600).toImg(); if (chosen && live.isNotEmpty()) Detector.chosen(img, live[0]) else Detector.exact(img)?.quad }.getOrNull() }
@@ -223,13 +223,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val doc = cameraDoc?.takeIf { store.get(it) != null } ?: newDoc().id.also { cameraDoc = it }
         val id = add(doc) { f.copyTo(it, true); f.delete() } ?: return
         taken++
-        process(doc, id, live, mode, chosen, second)
+        process(doc, id, live, mode, chosen, camera = true)
     }
 
     fun openCardCrop() { if (card.isNotEmpty() && top == Screen.Camera) { stack.removeAt(stack.lastIndex); stack.add(Screen.CardCrop) } }
 
     fun finishCamera() {
-        glareFor = null; skipSecond()
+        glareFor = null
         val doc = cameraDoc
         if (top == Screen.Camera) stack.removeAt(stack.lastIndex)
         if (taken > 0 && doc != null && (top as? Screen.Document)?.doc != doc) open(Screen.Document(doc))
@@ -245,7 +245,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { fail(e); null }
     }
 
-    private fun process(doc: String, id: String, live: List<Quad>, mode: Mode, chosen: Boolean = false, second: File? = null) {
+    private fun process(doc: String, id: String, live: List<Quad>, mode: Mode, chosen: Boolean = false, camera: Boolean = false) {
         working += id
         viewModelScope.launch {
             try {
@@ -261,12 +261,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         if (!chosen && seen != null && found.size < 2 && found.firstOrNull()?.let { it.distance(seen) > 0.09f } == true) Detector.follow(img.shrinkTo(1100), seen)?.let { found = listOf(Detector.chosen(img, it)) }
                         // What the live picture showed counts when the photo itself shows less.
                         val quads = if (found.isEmpty() || (!chosen && mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
-                        if (second != null) {
-                            val other = Pictures.decode(second, Pictures.PHOTO_SIDE).toImg()
-                            val there = if (mode == Mode.BOOK) listOfNotNull(Detector.exact(other, true)?.quad) else Detector.severalExact(other).map { it.quad }
-                            val parts = quads.map { q -> Glare.match(img, q, other, there)?.let { Glare.merge(img, q, other, it) } ?: -1f }
-                            if (parts.any { it > 0 }) { f.copyTo(store.before(doc, id), true); Pictures.saveJpeg(img.toBitmap(), f, 93) }
-                            if (parts.any { it < 0 }) say(R.string.glare_failed)
+                        if (Prefs.value.glare && camera) {
+                            val clean = Img(img.w, img.h, img.px.copyOf())
+                            if (Shine.clean(clean, quads) > 0f) { f.copyTo(store.before(doc, id), true); Pictures.saveJpeg(clean.toBitmap(), f, 93); clean.px.copyInto(img.px) }
                         }
                         val p = store.get(doc)?.page(id) ?: return@withContext
                         val n = if (mode == Mode.BOOK) Book.split(img, quads[0]).let { divide(doc, p.copy(rotation = it.turn), listOf(Snug.page(img, it.first, it.bound[0]), Snug.page(img, it.second, it.bound[1])), it.bound) } else divide(doc, p, quads.map { Snug.page(img, it, -1) })
@@ -278,7 +275,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 // A photo that cannot be opened must not stay as an empty page.
                 if (store.get(doc)?.page(id)?.rev == 0) store.deletePages(doc, setOf(id))
                 fail(e)
-            } finally { second?.delete(); working -= id }
+            } finally { working -= id }
         }
     }
 
