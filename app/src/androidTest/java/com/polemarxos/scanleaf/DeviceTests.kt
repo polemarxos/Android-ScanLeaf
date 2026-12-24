@@ -45,7 +45,9 @@ class DeviceTests {
 
     @Before fun languages() = runBlocking { for (l in Langs.all.take(2)) if (l.code !in Langs.installed.value) Langs.download(l) {} }
 
-    private fun snap(name: String) { device.waitForIdle(); Thread.sleep(700); device.takeScreenshot(File(shots, "$name.png")) }
+    /** The emulator's own home screen sometimes hangs and its window covers the app. */
+    private fun clear() { repeat(3) { val w = device.findObject(By.res("android:id/aerr_wait")) ?: return; w.click(); Thread.sleep(800) } }
+    private fun snap(name: String) { clear(); device.waitForIdle(); Thread.sleep(700); device.takeScreenshot(File(shots, "$name.png")) }
     private fun until(what: String, ms: Long = 60_000, ok: () -> Boolean) { val end = System.currentTimeMillis() + ms; while (!ok()) { assertTrue("waited for: $what", System.currentTimeMillis() < end); Thread.sleep(200) } }
 
     @Test fun readsGreek() {
@@ -121,12 +123,21 @@ class DeviceTests {
             vm.store.get(vm.cameraDoc!!)!!.pages.let { (l, r) -> assertTrue(l.text!!, Texts.matches("κεραμικης", l.text!!)); assertTrue(r.text!!, Texts.matches("ζαχαρη", r.text!!)); assertFalse(l.text!!, Texts.matches("ζαχαρη", l.text!!)) }
             until("everything read") { vm.reading.isEmpty() && vm.working.isEmpty() }; Thread.sleep(2500)
             assertEquals(vm.cameraDoc, (vm.top as? Screen.Document)?.doc); snap("10c-book")
+            // The picture that is tapped opens, not the one looked at before.
+            val book = vm.store.get(vm.cameraDoc!!)!!
+            for (i in listOf(0, 1, 0, 1)) {
+                clear(); val pic = device.wait(Until.findObject(By.desc(app.getString(R.string.page_of, i + 1, 2))), 15_000)
+                assertNotNull("picture ${i + 1}", pic); pic.click(); until("page ${i + 1}") { vm.top is Screen.PageView }; Thread.sleep(1200)
+                assertEquals(book.pages[i].id, (vm.top as Screen.PageView).page)
+                assertNotNull("title ${i + 1}", device.wait(Until.findObject(By.text(app.getString(R.string.page_of, i + 1, 2))), 5_000))
+                s.onActivity { vm.back() }; Thread.sleep(800)
+            }
 
             // The real camera of the emulator.
             s.onActivity { vm.home(); vm.startCamera(null) }
             Thread.sleep(6000); snap("11-camera")
             val before = vm.store.docs.value.size
-            val button = device.wait(Until.findObject(By.desc(app.getString(R.string.take_photo))), 10_000)
+            clear(); val button = device.wait(Until.findObject(By.desc(app.getString(R.string.take_photo))), 10_000)
             assertNotNull("shutter", button); button.click()
             until("photo") { vm.taken == 1 }; until("photo page") { vm.store.docs.value.size == before + 1 && vm.store.docs.value.all { d2 -> d2.pages.all { it.rev > 0 } } }
             snap("12-camera-after"); s.onActivity { vm.finishCamera() }; snap("13-photo")
