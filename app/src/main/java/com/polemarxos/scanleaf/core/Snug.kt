@@ -134,8 +134,8 @@ object Snug {
                 for (b in 0 until blocks) { val xx = x + ((b / (blocks - 1f) - 0.5f) * s).roundToInt(); if (xx !in 0 until w) continue; n++; ro += rough[b][xx]; for (k in 0..2) { val v = mean[k][b][xx]; t[k] += v; tt[k] += v * v } }
                 change[x] = if (n < blocks * 0.6f) Float.NaN else sqrt(ro / n + (0..2).sumOf { max(0f, tt[it] / n - (t[it] / n) * (t[it] / n)).toDouble() }.toFloat() / 3)
             }
-            // At least 3 % of the page, or it is only the rim of the outline.
-            for (x in w / 2..w * 5 / 6) {
+            // At least 3 % of the page, or 1 % when it runs along the side; less is only the rim of the outline.
+            for (x in w / 2..(if (abs(s) <= 14) w * 19 / 20 else w * 5 / 6)) {
                 var top = 0f; var sum = 0f; for (i in x - 13 until x - 1) { val v = change[i]; if (v.isNaN()) { top = 99f; break }; top = max(top, v); sum += v }
                 if (top >= 13f) continue
                 sum /= 12

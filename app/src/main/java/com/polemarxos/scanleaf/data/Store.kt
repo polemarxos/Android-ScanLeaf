@@ -76,6 +76,8 @@ class Store(private val root: File) {
     fun get(id: String) = state.value.firstOrNull { it.id == id }
     fun docDir(id: String) = File(dir, id)
     fun photo(doc: String, page: String) = File(docDir(doc), "$page.jpg")
+    /** The photo as it was before reflections were taken out. */
+    fun before(doc: String, page: String) = File(docDir(doc), "$page-before.jpg")
     /** The finished picture. PNG for black and white, JPEG for the rest. */
     fun result(doc: String, p: Page) = File(docDir(doc), "${p.id}-${p.rev}.${if (p.filter == Filter.BW) "png" else "jpg"}")
 

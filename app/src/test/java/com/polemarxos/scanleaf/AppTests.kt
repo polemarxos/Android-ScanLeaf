@@ -133,4 +133,32 @@ class AppTests {
         assertEquals(en.keys, el.keys)
         for (k in en.keys) assertEquals(k, Regex("%\\d\\$\\w").findAll(en[k]!!).map { it.value }.toSet(), Regex("%\\d\\$\\w").findAll(el[k]!!).map { it.value }.toSet())
     }
+
+    /** Two photos against reflections: one page comes out of them, the shine is gone, and the first photo can be brought back. Also later, for a finished page. */
+    @Test fun twoPhotosMakeOnePage() {
+        fun shot(at: Float): File {
+            val b = Pictures.decode(store.photo("d1", store.get("d1")!!.pages[0].id), 1600).copy(Bitmap.Config.ARGB_8888, true)
+            val x = at * b.width; val r = b.width * 0.035f
+            android.graphics.Canvas(b).drawRect(x - r, 0f, x + r, b.height.toFloat(), android.graphics.Paint().apply { color = android.graphics.Color.WHITE })
+            return File(app.cacheDir, "s$at.jpg").also { Pictures.saveJpeg(b, it, 95) }
+        }
+        fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 60_000; while (!ok()) { assertTrue("waited for $what", System.currentTimeMillis() < end); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(20) } }
+        /** White places on the page where the shine was. */
+        fun shine(vm: com.polemarxos.scanleaf.ui.AppVM, doc: String, id: String): Int { val b = Pictures.decode(vm.store.photo(doc, id), 1600); val x = (0.40f * b.width).toInt(); return (0 until b.height step 4).count { y -> val p = b.getPixel(x, y); android.graphics.Color.red(p) > 246 && android.graphics.Color.blue(p) > 246 } }
+        com.polemarxos.scanleaf.data.Prefs.setForTest(com.polemarxos.scanleaf.data.Settings(autoText = false, glare = true, sheets = false))
+        val vm = com.polemarxos.scanleaf.ui.AppVM(app)
+        vm.startCamera(null); val before = vm.store.docs.value.size
+        vm.photoTaken(shot(0.40f)); assertEquals(0, vm.taken); assertTrue(vm.firstShot != null)
+        vm.photoTaken(shot(0.60f)); assertEquals(1, vm.taken); assertTrue(vm.firstShot == null)
+        val doc = vm.cameraDoc!!; until("page") { vm.store.get(doc)?.pages?.singleOrNull()?.let { it.rev > 0 && it.id !in vm.working } == true }
+        assertEquals(before + 1, vm.store.docs.value.size)
+        val id = vm.store.get(doc)!!.pages[0].id; assertTrue(vm.store.before(doc, id).exists()); val clean = shine(vm, doc, id)
+        val rev = vm.store.get(doc)!!.pages[0].rev; vm.undoGlare(doc, id); until("undo") { vm.store.get(doc)!!.pages[0].rev > rev && id !in vm.working }
+        val old = shine(vm, doc, id); assertTrue("$old -> $clean", old > 100 && clean < old / 4); assertTrue(!vm.store.before(doc, id).exists())
+        // The same from the menu of the page.
+        val r2 = vm.store.get(doc)!!.pages[0].rev; vm.startGlare(doc, id); vm.photoTaken(shot(0.60f)); until("second photo") { vm.store.get(doc)!!.pages[0].rev > r2 && id !in vm.working }
+        assertTrue(shine(vm, doc, id) < old / 4); assertEquals(1, vm.store.get(doc)!!.pages.size)
+        // Without a second photo the first one still becomes a page.
+        vm.startCamera(doc); vm.photoTaken(shot(0.40f)); vm.finishCamera(); until("single") { vm.store.get(doc)!!.pages.size == 2 && vm.store.get(doc)!!.pages.all { it.rev > 0 } }
+    }
 }

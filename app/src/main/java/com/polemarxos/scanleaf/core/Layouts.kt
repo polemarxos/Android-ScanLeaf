@@ -198,7 +198,7 @@ object IdCard {
 }
 
 /** Decides when the page is steady enough to take the photo by itself, once per page. */
-class AutoShutter(private val holdMs: Long = 900) {
+class AutoShutter(private val holdMs: Long = 1200) {
     private var last: Quad? = null
     private var since = 0L
     private var taken: IntArray? = null
@@ -218,7 +218,7 @@ class AutoShutter(private val holdMs: Long = 900) {
         }
         lost = 0
         val prev = last
-        if (prev == null || prev.distance(quad) > 0.028f) { last = quad; since = now; progress = 0f; return false }
+        if (prev == null || prev.distance(quad) > 0.018f) { last = quad; since = now; progress = 0f; return false }
         // Follows slow drift, so tiny hand movements do not restart the count.
         last = Quad.of(prev.points.zip(quad.points).map { (a, b) -> a * 0.7f + b * 0.3f })
         val done = taken

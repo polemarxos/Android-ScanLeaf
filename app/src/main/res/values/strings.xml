@@ -87,6 +87,15 @@
     <string name="fl_original">Original</string>
     <string name="fl_shadows">No shadows</string>
     <string name="fl_clean">Clean</string>
+    <string name="fl_enhanced">Enhanced</string>
+    <string name="glare_page">Remove reflections…</string>
+    <string name="glare_undo">Bring reflections back</string>
+    <string name="glare_two">Two photos against reflections</string>
+    <string name="glare_first">Photo 1 of 2</string>
+    <string name="glare_second">Photo 2 of 2: move the phone a little to the side</string>
+    <string name="glare_again">Same page again, with the phone a little to the side</string>
+    <string name="glare_failed">The second photo does not fit the first, so the reflections stay.</string>
+    <string name="skip">Skip</string>
     <string name="fl_gray">Grey</string>
     <string name="fl_bw">Black/white</string>
     <string name="add_page">Add page</string>
@@ -176,7 +185,7 @@
     <string name="g_look">Appearance</string>
     <string name="g_update">Updates</string>
     <string name="s_auto">Automatic photo</string>
-    <string name="s_auto_text">Takes the photo when the page is steady</string>
+    <string name="s_auto_text">Focuses and takes the photo when page and phone are steady</string>
     <string name="s_sheets">Several pages in one photo</string>
     <string name="s_sheets_text">Leave a little space between them. Each becomes its own page.</string>
     <string name="pick_hint">Tap what you want to scan</string>

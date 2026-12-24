@@ -6,13 +6,14 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-enum class Filter { ORIGINAL, NO_SHADOWS, CLEAN, GRAY, BW }
+enum class Filter { ORIGINAL, NO_SHADOWS, CLEAN, ENHANCED, GRAY, BW }
 
 object Filters {
     fun apply(src: Img, f: Filter): Img = when (f) {
         Filter.ORIGINAL -> src
         Filter.NO_SHADOWS -> flatten(src, soft = true)
-        Filter.CLEAN -> paper(src).let { curve(flatten(src, false, it), it.pictures, it.trust) }
+        Filter.CLEAN -> paper(src).let { crisp(curve(flatten(src, false, it), it.pictures, it.trust), 0.55f, 0f, 1f) }
+        Filter.ENHANCED -> paper(src).let { crisp(curve(flatten(src, false, it), it.pictures, it.trust), 1.0f, 0.38f * it.pictures, 1.14f) }
         Filter.GRAY -> paper(src).let { gray(curve(flatten(src, false, it), it.pictures, it.trust)) }
         Filter.BW -> bw(src)
     }
@@ -167,6 +168,48 @@ object Filters {
             }
         }
         return src
+    }
+
+    /**
+     * Sharper lines without more grain: only steps larger than the grain are raised. [local] brings out drawings in flat light
+     * (a veil of soft shine too), [colour] makes colours stronger; coloured grain is smoothed away.
+     */
+    private fun crisp(src: Img, sharp: Float, local: Float, colour: Float): Img {
+        val w = src.w; val h = src.h; val px = src.px
+        val l = ByteArray(w * h); rows(h) { y -> for (i in y * w until (y + 1) * w) l[i] = Img.luma(px[i]).toByte() }
+        fun at(x: Int, y: Int) = l[y.coerceIn(0, h - 1) * w + x.coerceIn(0, w - 1)].toInt() and 255
+        // Light of the surroundings, from a small copy.
+        val s = max(1, max(w, h) / 260); val sw = max(2, w / s); val sh = max(2, h / s)
+        val wide = if (local <= 0f) null else src.resize(sw, sh).let { q -> Detector.smooth(FloatArray(sw * sh) { Img.luma(q.px[it]).toFloat() }, sw, sh, 5) }
+        val out = IntArray(w * h); val far = if (max(w, h) > 1800) 2 else 1
+        rows(h) { y ->
+            for (x in 0 until w) {
+                val i = y * w + x; val p = px[i]; val v = at(x, y)
+                val near = (4 * v + 2 * (at(x - far, y) + at(x + far, y) + at(x, y - far) + at(x, y + far)) + at(x - far, y - far) + at(x + far, y - far) + at(x - far, y + far) + at(x + far, y + far)) / 16f
+                val d = v - near; val e = if (d > 2.5f) d - 2.5f else if (d < -2.5f) d + 2.5f else 0f
+                var n = v + (e * sharp * 2f).coerceIn(-46f, 34f)
+                if (wide != null) {
+                    val fx = ((x + 0.5f) * sw / w - 0.5f).coerceIn(0f, sw - 1.001f); val fy = ((y + 0.5f) * sh / h - 0.5f).coerceIn(0f, sh - 1.001f); val xi = fx.toInt(); val yi = fy.toInt(); val ax = fx - xi; val ay = fy - yi; val k = yi * sw + xi
+                    val m = (wide[k] * (1 - ax) + wide[k + 1] * ax) * (1 - ay) + (wide[k + sw] * (1 - ax) + wide[k + sw + 1] * ax) * ay
+                    // Softer towards black and white, so nothing burns out.
+                    n += (v - m) * local * (1 - abs(v - 128) / 150f).coerceAtLeast(0f)
+                }
+                // Colour from the 3 x 3 points around: grain in colour goes, the lines stay sharp through the brightness.
+                var r = 0; var g = 0; var b = 0
+                for (dy in -1..1) { val yy = (y + dy).coerceIn(0, h - 1) * w; for (dx in -1..1) { val c = px[yy + (x + dx).coerceIn(0, w - 1)]; r += c shr 16 and 255; g += c shr 8 and 255; b += c and 255 } }
+                val gray = (r * 0.299f + g * 0.587f + b * 0.114f) / 9f; val keep = 0.6f
+                fun ch(sum: Int, own: Int) = (n + ((sum / 9f - gray) * keep + (own - v) * (1 - keep)) * colour).roundToInt()
+                out[i] = Img.rgb(clamp255(ch(r, p shr 16 and 255)), clamp255(ch(g, p shr 8 and 255)), clamp255(ch(b, p and 255)))
+            }
+        }
+        return Img(w, h, out)
+    }
+
+    /** How sharp the print is, to choose between two photos of the same page. */
+    fun sharpness(p: Img, q: Quad): Float {
+        val s = Warp.page(p, q, 1100); var t = 0.0; var n = 0
+        for (y in 2 until s.h - 2 step 2) for (x in 2 until s.w - 2 step 2) { val d = 4 * Img.luma(s[x, y]) - Img.luma(s[x - 1, y]) - Img.luma(s[x + 1, y]) - Img.luma(s[x, y - 1]) - Img.luma(s[x, y + 1]); t += min(160, abs(d)); n++ }
+        return (t / max(1, n)).toFloat()
     }
 
     private fun gray(src: Img): Img {

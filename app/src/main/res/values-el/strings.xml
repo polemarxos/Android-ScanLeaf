@@ -86,6 +86,15 @@
     <string name="fl_original">Αρχικό</string>
     <string name="fl_shadows">Χωρίς σκιές</string>
     <string name="fl_clean">Καθαρό</string>
+    <string name="fl_enhanced">Ενισχυμένο</string>
+    <string name="glare_page">Αφαίρεση αντανακλάσεων…</string>
+    <string name="glare_undo">Επαναφορά αντανακλάσεων</string>
+    <string name="glare_two">Δύο φωτογραφίες για αντανακλάσεις</string>
+    <string name="glare_first">Φωτογραφία 1 από 2</string>
+    <string name="glare_second">Φωτογραφία 2 από 2: πήγαινε το κινητό λίγο στο πλάι</string>
+    <string name="glare_again">Ξανά η ίδια σελίδα, με το κινητό λίγο στο πλάι</string>
+    <string name="glare_failed">Η δεύτερη φωτογραφία δεν ταιριάζει με την πρώτη, οι αντανακλάσεις μένουν.</string>
+    <string name="skip">Παράλειψη</string>
     <string name="fl_gray">Γκρι</string>
     <string name="fl_bw">Ασπρόμαυρο</string>
     <string name="add_page">Νέα σελίδα</string>
@@ -175,7 +184,7 @@
     <string name="g_look">Εμφάνιση</string>
     <string name="g_update">Ενημερώσεις</string>
     <string name="s_auto">Αυτόματη λήψη</string>
-    <string name="s_auto_text">Βγάζει τη φωτογραφία όταν το χαρτί είναι σταθερό</string>
+    <string name="s_auto_text">Εστιάζει και βγάζει φωτογραφία όταν χαρτί και κινητό είναι σταθερά</string>
     <string name="s_sheets">Πολλές σελίδες σε μια φωτογραφία</string>
     <string name="s_sheets_text">Άφησε λίγο κενό ανάμεσά τους. Κάθε μία γίνεται δική της σελίδα.</string>
     <string name="pick_hint">Πάτα αυτό που θέλεις να σαρώσεις</string>

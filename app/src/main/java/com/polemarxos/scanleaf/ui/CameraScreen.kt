@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Flare
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.NoPhotography
@@ -78,9 +79,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
 import com.polemarxos.scanleaf.R
 import com.polemarxos.scanleaf.core.AutoShutter
 import com.polemarxos.scanleaf.core.Detector
+import com.polemarxos.scanleaf.core.Filters
 import com.polemarxos.scanleaf.core.Img
 import com.polemarxos.scanleaf.core.Picker
 import com.polemarxos.scanleaf.core.Pt
@@ -88,6 +91,11 @@ import com.polemarxos.scanleaf.core.Quad
 import com.polemarxos.scanleaf.core.Steady
 import com.polemarxos.scanleaf.data.Prefs
 import com.polemarxos.scanleaf.data.Store
+import com.polemarxos.scanleaf.scan.Pictures
+import com.polemarxos.scanleaf.scan.toImg
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -101,6 +109,8 @@ class CameraState {
     /** The outline was chosen by tapping. */
     var picked by mutableStateOf(false)
     var shoot: () -> Unit = {}
+    /** Focuses first and keeps the sharper of two photos. */
+    var shootCalm: () -> Unit = {}
 }
 
 @Composable
@@ -145,6 +155,9 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                     .background(if (s.autoShoot) Mint else Color(0xFF2E363B)).clickable(role = Role.Switch) { Prefs.update { it.copy(autoShoot = !it.autoShoot) } }
                     .padding(horizontal = 16.dp, vertical = 8.dp), color = if (s.autoShoot) Color(0xFF00351F) else Color.White, style = MaterialTheme.typography.labelLarge)
             }
+            if (vm.mode != Mode.CARD && vm.glareFor == null) IconButton(onClick = { if (s.glare) vm.skipSecond(); Prefs.update { it.copy(glare = !it.glare) } }) {
+                Icon(Icons.Default.Flare, stringResource(R.string.glare_two), Modifier.clip(CircleShape).background(if (s.glare) Mint else Color.Transparent).padding(4.dp), tint = if (s.glare) Color(0xFF00351F) else Color.White)
+            }
             IconButton(onClick = { st.torch = !st.torch }, enabled = st.hasTorch) {
                 Icon(if (st.torch) Icons.Default.FlashOn else Icons.Default.FlashOff, stringResource(R.string.light), tint = if (st.torch) Mint else Color.White.copy(alpha = if (st.hasTorch) 1f else 0.3f))
             }
@@ -165,7 +178,10 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                 }
             }
             val hint = when {
+                vm.glareFor != null -> stringResource(R.string.glare_again)
+                vm.firstShot != null -> stringResource(R.string.glare_second)
                 st.picked -> stringResource(R.string.picked_hint)
+                s.glare && vm.mode != Mode.CARD -> stringResource(R.string.glare_first)
                 vm.mode == Mode.CARD -> stringResource(if (vm.card.isEmpty()) R.string.card_front else R.string.card_back)
                 vm.mode == Mode.BOOK -> stringResource(R.string.book_hint)
                 st.quads.size > 1 -> pluralStringResource(R.plurals.pages, st.quads.size, st.quads.size)
@@ -181,7 +197,7 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                 for ((m, id) in listOf(Mode.CARD to R.string.mode_card, Mode.PAGE to R.string.mode_page, Mode.BOOK to R.string.mode_book)) {
                     val on = vm.mode == m
                     Text(stringResource(id), Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                        .clickable(role = Role.Tab) { if (!on) { vm.mode = m; vm.card.clear() } }.padding(horizontal = 14.dp, vertical = 7.dp),
+                        .clickable(role = Role.Tab) { if (!on) { vm.skipSecond(); vm.mode = m; vm.card.clear() } }.padding(horizontal = 14.dp, vertical = 7.dp),
                         color = if (on) Mint else Color.White, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -196,7 +212,9 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                     .clickable(enabled = !st.shooting, role = Role.Button) { st.shoot() }.semantics { contentDescription = label })
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     val n = if (vm.mode == Mode.CARD) vm.card.size else vm.taken
-                    if (n > 0) Row(Modifier.clip(RoundedCornerShape(26.dp)).background(Mint).clickable(role = Role.Button, onClick = done).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // The second photo can be left out.
+                    if (vm.firstShot != null) androidx.compose.material3.TextButton(onClick = { vm.skipSecond() }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text(stringResource(R.string.skip), color = Mint, maxLines = 1, softWrap = false) }
+                    else if (n > 0) Row(Modifier.clip(RoundedCornerShape(26.dp)).background(Mint).clickable(role = Role.Button, onClick = done).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Check, stringResource(R.string.done), Modifier.size(22.dp), tint = Color(0xFF00351F))
                         Text("$n", Modifier.padding(start = 6.dp), color = Color(0xFF00351F), fontWeight = FontWeight.Bold)
                     }
@@ -233,23 +251,46 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
         kotlinx.coroutines.delay(15_000); gaveUp = f; waiting = null; st.shooting = false; vm.say(R.string.err_photo)
     }
 
-    st.shoot = {
-        if (!st.shooting) {
-            st.shooting = true
-            // Also after a press of the button: the same page is not taken again by itself.
-            frame[0]?.let { shutter.shot(it) }
-            val turned = when (capture.targetRotation) { Surface.ROTATION_90 -> 270; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 90; else -> 0 }
-            val live = st.quads.map { it.rotate(turned) }; val chosen = st.picked
-            // One choice, one photo: the next page is found by itself again.
-            picker.clear(); st.picked = false
-            val f = File(c.cacheDir, "shot").apply { mkdirs() }.let { File(it, Store.newId() + ".jpg") }
-            waiting = f
-            capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(c), object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(r: ImageCapture.OutputFileResults) { if (gaveUp == f) { f.delete(); return }; waiting = null; st.shooting = false; vm.photoTaken(f, live, chosen) }
-                override fun onError(e: ImageCaptureException) { f.delete(); if (gaveUp == f) return; waiting = null; st.shooting = false; vm.say(R.string.err_photo) }
-            })
+    /** One photo into a file; null when it did not work. */
+    suspend fun photo(): File? = kotlinx.coroutines.suspendCancellableCoroutine { go ->
+        val f = File(c.cacheDir, "shot").apply { mkdirs() }.let { File(it, Store.newId() + ".jpg") }
+        waiting = f
+        fun end(r: File?) { if (gaveUp == f) f.delete() else waiting = null; if (go.isActive) go.resumeWith(Result.success(r)) else r?.delete() }
+        capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(c), object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(r: ImageCapture.OutputFileResults) = end(if (gaveUp == f) null else f)
+            override fun onError(e: ImageCaptureException) { f.delete(); end(null) }
+        })
+    }
+    fun start(calm: Boolean) {
+        if (st.shooting) return
+        st.shooting = true
+        // Also after a press of the button: the same page is not taken again by itself.
+        frame[0]?.let { shutter.shot(it) }
+        val turned = when (capture.targetRotation) { Surface.ROTATION_90 -> 270; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 90; else -> 0 }
+        val shown = st.quads; val chosen = st.picked
+        // Not bound to this screen: a photo is kept also when the camera is closed right after the press.
+        vm.viewModelScope.launch {
+            try {
+                if (calm && shown.isNotEmpty()) {
+                    // Sharp on the page first; a phone that moves on meanwhile waits for the next steady moment.
+                    val m = shown[0].points.reduce { a, b -> a + b } * 0.25f
+                    val focus = runCatching { camera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(view.meteringPointFactory.createPoint(m.x * view.width, m.y * view.height)).build()) }.getOrNull()
+                    if (focus != null) kotlinx.coroutines.withTimeoutOrNull(1800) { while (!focus.isDone) kotlinx.coroutines.delay(40) }
+                    kotlinx.coroutines.delay(150)
+                    if (st.quads.firstOrNull()?.let { it.distance(shown[0]) > 0.03f } != false) { shutter.reset(); return@launch }
+                }
+                val live = st.quads.map { it.rotate(turned) }
+                // One choice, one photo: the next page is found by itself again.
+                picker.clear(); st.picked = false
+                var f = photo()
+                if (calm && f != null) photo()?.let { g -> val one = f!!; f = withContext(Dispatchers.Default) { sharper(one, g, live.firstOrNull()) } }
+                val done = f
+                if (done != null) vm.photoTaken(done, live, chosen) else if (gaveUp == null || waiting != null || st.shooting) vm.say(R.string.err_photo)
+            } finally { st.shooting = false }
         }
     }
+    st.shoot = { start(false) }
+    st.shootCalm = { start(true) }
 
     DisposableEffect(life) {
         val future = ProcessCameraProvider.getInstance(c)
@@ -274,8 +315,8 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                         if (closed || picker.quad == null) return@execute
                         frame[0] = img; st.quads = listOf(pick)
                         if (!st.picked) { st.picked = true; shutter.reset() }
-                        if (!Prefs.value.autoShoot || st.shooting) { st.hold = 0f; return@execute }
-                        if (shutter.feed(pick, img, System.currentTimeMillis())) st.shoot()
+                        if (!Prefs.value.autoShoot || st.shooting || vm.firstShot != null || vm.glareFor != null) { st.hold = 0f; return@execute }
+                        if (shutter.feed(pick, img, System.currentTimeMillis())) st.shootCalm()
                         st.hold = shutter.progress
                     }; return@setAnalyzer }
                     // Looking for several sheets takes longer: every third frame, and every frame while there are some.
@@ -293,9 +334,9 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                         frame[0] = img
                         val q = calm.firstOrNull()
                         st.quads = calm
-                        if (!Prefs.value.autoShoot || vm.mode == Mode.CARD && vm.card.size > 1) { st.hold = 0f; return@execute }
+                        if (!Prefs.value.autoShoot || vm.firstShot != null || vm.glareFor != null || vm.mode == Mode.CARD && vm.card.size > 1) { st.hold = 0f; return@execute }
                         if (st.shooting) return@execute
-                        if (shutter.feed(q, img, System.currentTimeMillis())) st.shoot()
+                        if (shutter.feed(q, img, System.currentTimeMillis())) st.shootCalm()
                         st.hold = shutter.progress
                     }
                 }
@@ -329,6 +370,13 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
             }
         }
     }, Modifier.fillMaxSize())
+}
+
+/** Keeps the sharper of two photos of the same page. */
+private fun sharper(a: File, b: File, q: Quad?): File {
+    fun sharp(f: File) = runCatching { Filters.sharpness(Pictures.decode(f, 2000).toImg(), q ?: Quad.FULL) }.getOrDefault(0f)
+    // The second one must be clearly better: the first is the moment that was meant.
+    return if (sharp(b) > sharp(a) * 1.04f) { a.delete(); b } else { b.delete(); a }
 }
 
 /** The live frame, upright and small. */

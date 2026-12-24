@@ -82,6 +82,8 @@ android {
             System.getenv("LIVE_DIR")?.let { dir -> it.systemProperty("liveDir", dir) }
             System.getenv("TRIM_DIR")?.let { dir -> it.systemProperty("trimDir", dir) }
             System.getenv("CHAIN_DIR")?.let { dir -> it.systemProperty("chainDir", dir) }
+            System.getenv("GLARE_DIR")?.let { dir -> it.systemProperty("glareDir", dir) }
+            System.getenv("LOOKS_DIR")?.let { dir -> it.systemProperty("looksDir", dir) }
             System.getenv("ROBOLECTRIC_REPO")?.let { repo -> it.systemProperty("robolectric.defaultRepositoryUrl", repo) }
             it.maxHeapSize = "2g"
         }

@@ -373,4 +373,48 @@ class CoreTests {
         val got = Snug.page(img, q(100, 110, 900, 1200), 3)
         assertTrue("$got", got.distance(q(100, 150, 851, 1150)) < 0.012f)
     }
+
+    /** Two photos of a glossy, bent page: the shine is at another place in each; together they show the whole print. */
+    @Test fun twoPhotosTakeShineAway() {
+        val rnd = Random(11); val letters = Array(40) { IntArray(40) { rnd.nextInt(1 shl 12) } }
+        fun print(u: Float, v: Float): Int {
+            val x = (u * 40).toInt().coerceIn(0, 39); val y = (v * 40).toInt().coerceIn(0, 39)
+            val fx = u * 40 - x; val fy = v * 40 - y
+            if (u < 0.05f || u > 0.95f || v < 0.05f || v > 0.95f) return 0xEEECE6
+            if (y in 12..18) { return if ((x / 5 + y / 3) % 2 == 0) 0x3A7050 else 0x8A5A30 }
+            val bit = (fy / 0.7f * 4).toInt() * 3 + (fx / 0.8f * 3).toInt()
+            return if (fy < 0.7f && fx < 0.8f && ((letters[y][x] shr bit) and 1) == 1) 0x282828 else 0xEEECE6
+        }
+        fun photo(q: Quad, shine: Float, bend: Float, light: Float): Img {
+            val img = Img(900, 1200); val hm = Homography.toQuad(q.scale(900f, 1200f))
+            for (y in 0 until 1200) for (x in 0 until 900) {
+                val c = hm.inverse(Pt(x + 0.5f, y + 0.5f)); val on = c.x in 0f..1f && c.y in 0f..1f
+                val p = if (on) print(c.x, (c.y + bend * kotlin.math.sin(c.x * 3.1f) * c.y).coerceIn(0f, 1f)) else 0x3C2E24
+                val d = (c.x - shine - 0.05f * c.y) / 0.045f; val s = if (on) 330f * kotlin.math.exp(-d * d) else 0f; val n = rnd.nextInt(-4, 5)
+                fun ch(z: Int): Int { val v = (p shr z) and 255; return clamp255((v * light + s + n).toInt()) }
+                img.px[y * 900 + x] = Img.rgb(ch(16), ch(8), ch(0))
+            }
+            return img
+        }
+        val qa = Quad(Pt(.10f, .08f), Pt(.90f, .10f), Pt(.89f, .92f), Pt(.09f, .90f)); val qb = Quad(Pt(.13f, .09f), Pt(.91f, .07f), Pt(.88f, .90f), Pt(.12f, .93f))
+        val clean = photo(qa, 9f, 0f, 1f); val a = photo(qa, 0.35f, 0f, 1f); val b = photo(qb, 0.55f, 0.012f, 0.9f)
+        // Compared small: the light counts, not the rims of single dots.
+        fun off(p: Img): Float { val x = Warp.page(p, qa, 800).shrinkTo(80); val y = Warp.page(clean, qa, 800).shrinkTo(80); var t = 0L; for (i in x.px.indices) t += abs(Img.luma(x.px[i]) - Img.luma(y.px[i])); return t / x.px.size.toFloat() }
+        val before = off(a); val found = Glare.match(a, qa, b, listOf(Quad(qb.tr, qb.br, qb.bl, qb.tl))); assertNotNull(found); assertTrue("$found", found!!.distance(qb) < 0.01f)
+        val part = Glare.merge(a, qa, b, found); val after = off(a)
+        assertTrue("$part: $before -> $after", part in 0.03f..0.4f && after < before * 0.35f)
+        // Another page is refused.
+        val other = Img(900, 1200); for (i in other.px.indices) other.px[i] = if ((i % 900 / 60 + i / 900 / 90) % 3 == 0) Img.rgb(30, 30, 30) else Img.rgb(230, 230, 230)
+        assertNull(Glare.match(a, qa, other, listOf(qa)))
+    }
+
+    /** The clean look sharpens the print and leaves grain alone. */
+    @Test fun printGetsSharper() {
+        val rnd = Random(3); val p = Img(600, 800)
+        for (y in 0 until 800) for (x in 0 until 600) { val on = x in 60..540 && y in 60..740; val e = if (on) (kotlin.math.sin(x * 0.7) * 90).toInt() else 0; val n = rnd.nextInt(-2, 3); val v = clamp255((if (on) 130 else 225) + e + n); p.px[y * 600 + x] = Img.rgb(v, v, v) }
+        val out = Filters.apply(Img(600, 800, p.px.copyOf()), Filter.CLEAN)
+        assertTrue("${Filters.sharpness(p, Quad.FULL)} ${Filters.sharpness(out, Quad.FULL)}", Filters.sharpness(out, Quad.FULL) > Filters.sharpness(p, Quad.FULL) * 1.2f)
+        fun rim(i: Img): Double { val l = ArrayList<Int>(); for (y in 10 until 40) for (x in 100 until 500) l += Img.luma(i[x, y]); val m = l.average(); return l.sumOf { (it - m) * (it - m) } / l.size }
+        assertTrue("${rim(p)} ${rim(out)}", rim(out) < rim(p) * 1.8 + 1)
+    }
 }

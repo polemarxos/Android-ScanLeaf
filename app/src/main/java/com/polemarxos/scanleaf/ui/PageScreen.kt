@@ -68,7 +68,7 @@ import com.polemarxos.scanleaf.R
 import com.polemarxos.scanleaf.core.Filter
 
 fun filterName(f: Filter) = when (f) {
-    Filter.ORIGINAL -> R.string.fl_original; Filter.NO_SHADOWS -> R.string.fl_shadows; Filter.CLEAN -> R.string.fl_clean; Filter.GRAY -> R.string.fl_gray; Filter.BW -> R.string.fl_bw
+    Filter.ORIGINAL -> R.string.fl_original; Filter.NO_SHADOWS -> R.string.fl_shadows; Filter.CLEAN -> R.string.fl_clean; Filter.ENHANCED -> R.string.fl_enhanced; Filter.GRAY -> R.string.fl_gray; Filter.BW -> R.string.fl_bw
 }
 
 @Composable
@@ -96,6 +96,8 @@ fun PageScreen(vm: AppVM, doc: String, page: String) {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.more)) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(stringResource(R.string.split_page)) }, { menu = false; if (p.signs.isEmpty()) vm.splitPage(doc, p.id) else split = true }, enabled = !busy)
+                    DropdownMenuItem({ Text(stringResource(R.string.glare_page)) }, { menu = false; vm.startGlare(doc, p.id) }, enabled = !busy)
+                    if (vm.store.before(doc, p.id).exists()) DropdownMenuItem({ Text(stringResource(R.string.glare_undo)) }, { menu = false; vm.undoGlare(doc, p.id) }, enabled = !busy)
                     DropdownMenuItem({ Text(stringResource(R.string.flat_page)) }, { menu = false; vm.change(doc, listOf(p.id)) { it.copy(flat = !p.flat) } }, enabled = !busy, trailingIcon = { if (p.flat) Icon(Icons.Default.Check, stringResource(R.string.on)) })
                     if (d.pages.size > 1) DropdownMenuItem({ Text(stringResource(R.string.flat_all)) }, { menu = false; vm.change(doc, d.pages.map { it.id }) { it.copy(flat = true) } })
                     if (d.pages.size > 1) DropdownMenuItem({ Text(stringResource(R.string.filter_all, stringResource(filterName(p.filter)))) }, { menu = false; vm.change(doc, d.pages.map { it.id }) { it.copy(filter = p.filter) } })
