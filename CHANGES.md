@@ -1,0 +1,16 @@
+# Changes
+
+## 1.0.0 (not released yet)
+- Scan pages with the camera: the edges are found live and the photo is taken by itself when the page is steady
+- Pages are made flat and get their real shape; corners can be moved by hand with a magnifier
+- Looks: original, no shadows, clean, grey, black and white
+- ID card: both sides on one A4 page, in real size
+- Book: one photo becomes two pages
+- Reads the text of the pages on the phone (30 languages, downloaded when needed): search, copy, and PDFs with searchable text
+- Signatures: draw once, put on any page, turn and resize
+- Folders, search in titles and text, merge documents, move pages to a new document, drag to change the order
+- PDF, pictures or text; three qualities; A4, Letter or as scanned; password (AES-256)
+- PDF tools: merge, split, add or remove a password, open a PDF to edit its pages
+- App lock with fingerprint or the phone's PIN
+- Backup and restore in one zip file
+- Greek and English, light and dark theme

@@ -1,0 +1,159 @@
+package com.polemarxos.scanleaf.core
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.abs
+import kotlin.random.Random
+
+class CoreTests {
+    /** A photo of a page: table, paper with text lines, uneven light, noise. */
+    private fun photo(q: Quad, table: Int, paper: Int, shadow: Float = 0.25f, fold: Boolean = false, seed: Int = 1): Img {
+        val w = 900; val h = 1200
+        val rnd = Random(seed)
+        val out = Img(w, h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val grain = (kotlin.math.sin(y * 0.05 + kotlin.math.sin(x * 0.01) * 3) * 5).toInt()
+            out.px[y * w + x] = Img.rgb(clamp255((table shr 16 and 255) + grain), clamp255((table shr 8 and 255) + grain), clamp255((table and 255) + grain))
+        }
+        val hm = Homography.toQuad(q.scale(w.toFloat(), h.toFloat()))
+        for (j in 0 until 2600) for (i in 0 until 2000) {
+            val u = i / 2000.0; val v = j / 2600.0
+            val p = hm.map(u, v)
+            val text = v in 0.1..0.9 && u in 0.1..0.9 && (v * 45 % 1.0) < 0.45 && ((u * 60).toInt() * 7 + (v * 45).toInt() * 13) % 5 != 0 && !(fold && u in 0.42..0.58)
+            var c = if (text) 60 else 255
+            if (fold) c = (c * (1 - 0.55 * kotlin.math.exp(-abs(u - 0.5) * 60))).toInt()
+            val x = p.x.toInt(); val y = p.y.toInt()
+            if (x in 0 until w && y in 0 until h) out.px[y * w + x] = Img.rgb((paper shr 16 and 255) * c / 255, (paper shr 8 and 255) * c / 255, (paper and 255) * c / 255)
+        }
+        for (y in 0 until h) for (x in 0 until w) {
+            val k = 1 - shadow * (x / w.toFloat()) - (if (x + y > 1300) shadow * 0.6f else 0f)
+            val o = out.px[y * w + x]; val n = rnd.nextInt(-5, 6)
+            out.px[y * w + x] = Img.rgb(clamp255(((o shr 16 and 255) * k).toInt() + n), clamp255(((o shr 8 and 255) * k).toInt() + n), clamp255(((o and 255) * k).toInt() + n))
+        }
+        return out
+    }
+
+    private val tilted = Quad(Pt(0.16f, 0.12f), Pt(0.80f, 0.17f), Pt(0.88f, 0.86f), Pt(0.09f, 0.80f))
+
+    private fun check(name: String, img: Img, q: Quad, limit: Float) {
+        val f = Detector.exact(img)
+        assertNotNull("$name: page not found", f)
+        assertTrue("$name: off by ${f!!.quad.distance(q)} score ${f.score}", f.quad.distance(q) < limit)
+    }
+
+    @Test fun findsPages() {
+        check("dark table", photo(tilted, 0x503828, 0xF0EEE8), tilted, 0.012f)
+        check("light wood", photo(tilted, 0xC9A878, 0xF0EEE8), tilted, 0.012f)
+        check("grey desk", photo(tilted, 0xC4C4C4, 0xF2F2F0), tilted, 0.012f)
+        check("white desk", photo(tilted, 0xDEDEDC, 0xF6F6F4, 0.15f), tilted, 0.02f)
+        val turned = Quad(Pt(0.45f, 0.10f), Pt(0.93f, 0.40f), Pt(0.55f, 0.90f), Pt(0.06f, 0.58f))
+        check("turned", photo(turned, 0x405060, 0xF0EEE8), Quad.sorted(turned.points), 0.015f)
+    }
+
+    @Test fun noPageNoGuess() {
+        val rnd = Random(4)
+        val plain = Img(600, 800); for (i in plain.px.indices) { val v = 180 + rnd.nextInt(-6, 7); plain.px[i] = Img.rgb(v, v, v) }
+        assertNull(Detector.quick(plain))
+    }
+
+    @Test fun flattensToRealShape() {
+        // A real A4 page seen by a camera from the side.
+        val w = 3000; val h = 4000; val f = 0.75 * 4000
+        val a = Math.toRadians(35.0)
+        fun see(x: Double, y: Double): Pt {
+            val yy = y * Math.cos(a); val z = 520 + y * Math.sin(a)
+            return Pt(((x * f / z + w / 2) / w).toFloat(), ((yy * f / z + h / 2) / h).toFloat())
+        }
+        val q = Quad(see(-105.0, -148.5), see(105.0, -148.5), see(105.0, 148.5), see(-105.0, 148.5))
+        assertEquals(210 / 297.0, Warp.aspect(q.scale(3000f, 4000f), w, h), 0.02)
+        val page = Warp.page(photo(tilted, 0x503828, 0xF0EEE8), tilted, 800)
+        assertTrue(maxOf(page.w, page.h) <= 800)
+    }
+
+    @Test fun removesShadow() {
+        val img = photo(tilted, 0x503828, 0xF0EEE8, shadow = 0.45f)
+        val page = Warp.page(img, tilted, 900)
+        // Average of small patches: single points have noise.
+        fun light(i: Img, x: Int, y: Int): Double { var s = 0; for (a in -4..4) for (b in -4..4) s += Img.luma(i[x + a, y + b]); return s / 81.0 }
+        fun unevenness(i: Img) = abs(light(i, i.w / 30, i.h / 30) - light(i, i.w * 29 / 30, i.h * 29 / 30))
+        assertTrue(unevenness(page) > 35)
+        val left = unevenness(Filters.apply(page, Filter.NO_SHADOWS)); assertTrue("before ${unevenness(page)} after $left", left < 14)
+        val clean = Filters.apply(page, Filter.CLEAN)
+        val a = light(clean, clean.w / 30, clean.h / 30); val b = light(clean, clean.w * 29 / 30, clean.h * 29 / 30)
+        assertTrue("clean $a $b", a > 244 && b > 244)
+        val bw = Filters.apply(page, Filter.BW)
+        assertTrue(bw.px.all { it == -1 || it == 0xFF000000.toInt() })
+        val ink = bw.px.count { it != -1 } / bw.px.size.toFloat()
+        assertTrue("ink $ink", ink in 0.12f..0.36f)
+    }
+
+    @Test fun splitsBook() {
+        val q = Quad(Pt(0.06f, 0.25f), Pt(0.95f, 0.27f), Pt(0.93f, 0.75f), Pt(0.05f, 0.73f))
+        val (l, r) = Book.split(photo(q, 0x503828, 0xF0EEE8, fold = true), q)
+        val mid = Homography.toQuad(q).map(0.5, 0.0)
+        assertTrue("${l.tr} $mid", l.tr.dist(mid) < 0.012f && l.tr == r.tl && l.br == r.bl)
+    }
+
+    @Test fun idCardRealSize() {
+        val card = Img(856, 540).also { it.px.fill(Img.rgb(20, 90, 160)) }
+        val s = IdCard.sheet(listOf(card, card))
+        val across = (0 until s.w).count { s[it, s.h / 3] != -1 }
+        assertEquals(85.6 / 210 * s.w, across.toDouble(), 4.0)
+        assertTrue(s[s.w / 2, s.h * 2 / 3] != -1 && s[s.w / 2, s.h / 2] == -1)
+    }
+
+    @Test fun autoShutterOncePerPage() {
+        val a = photo(tilted, 0x503828, 0xF0EEE8).shrinkTo(120)
+        val b = Img(a.w, a.h, IntArray(a.w * a.h) { if (it % a.w > a.w / 2) a.px[it] else Img.rgb(30, 30, 30) })
+        val s = AutoShutter(900)
+        var shots = 0
+        for (t in 0..4000 step 100) if (s.feed(tilted, a, t.toLong())) shots++
+        assertEquals(1, shots)
+        for (t in 4100..8000 step 100) if (s.feed(tilted, b, t.toLong())) shots++
+        assertEquals(2, shots)
+        // A shaking hand never triggers it.
+        s.reset()
+        for (t in 0..4000 step 100) if (s.feed(tilted.map { Pt(it.x + (t / 100 % 3) * 0.04f, it.y) }, a, t.toLong())) shots++
+        assertEquals(2, shots)
+    }
+
+    @Test fun rotation() {
+        val i = Img(3, 2, intArrayOf(1, 2, 3, 4, 5, 6))
+        assertArrayEquals(intArrayOf(4, 1, 5, 2, 6, 3), i.rotate(90).px)
+        assertArrayEquals(i.px, i.rotate(90).rotate(270).px)
+        assertArrayEquals(i.rotate(180).px, i.rotate(90).rotate(90).px)
+        assertEquals(0f, tilted.rotate(90).rotate(270).distance(tilted), 1e-4f)
+    }
+
+    @Test fun texts() {
+        assertTrue(Texts.matches("αθηνα λογαριασμός", "Λογαριασμοί", "λογαριασμος ρεύματος ΑΘΉΝΑ"))
+        assertFalse(Texts.matches("πατρα", "Αθήνα"))
+        assertEquals(listOf(1..3, 5..5, 8..10), Texts.ranges("1-3, 5; 8-", 10))
+        assertEquals(listOf(12..12), Texts.ranges("12", 20))
+        for (bad in listOf("", "0", "4-2", "11", "a", "-", "1--2")) assertNull(bad, Texts.ranges(bad, 10))
+        assertEquals("a-b-c", Texts.fileName("a/b:c"))
+        assertEquals("ScanLeaf", Texts.fileName("  "))
+    }
+
+    @Test fun writesPdf() {
+        val font = File("src/main/res/raw/glyphless.ttf").readBytes()
+        val o = ByteArrayOutputStream()
+        val p = PdfWriter(o, font, "Δοκιμή", Paper.A4, "20261224031200+02'00'")
+        val w = 200; val h = 283; val row = (w + 7) / 8
+        p.page(PageImage.Bits(w, h, ByteArray(row * h) { if ((it / row) % 20 < 3) 0 else -1 }),
+            listOf(Word("Καλημέρα", 0.1f, 0.1f, 0.4f, 0.14f), Word("κόσμε", 0.45f, 0.1f, 0.6f, 0.14f), Word("Hello", 0.1f, 0.2f, 0.3f, 0.24f)),
+            listOf(Placed(Signature("s", listOf(listOf(Pt(0f, 0f), Pt(0.5f, 1f), Pt(1f, 0f))), 2f), 0.5f, 0.8f, 0.3f, 10f, Placed.BLUE).ink(w / h.toFloat())))
+        p.page(PageImage.Bits(h, w, ByteArray((h + 7) / 8 * w) { -1 }))
+        p.finish()
+        val f = File("build/test-out/writer.pdf"); f.parentFile!!.mkdirs(); f.writeBytes(o.toByteArray())
+        val s = String(o.toByteArray(), Charsets.ISO_8859_1)
+        assertTrue(s.startsWith("%PDF-1.7") && s.trimEnd().endsWith("%%EOF"))
+        // Every entry of the table points at its object.
+        val start = Regex("startxref\n(\\d+)").find(s)!!.groupValues[1].toInt()
+        val rows = s.substring(start).lines().drop(3).takeWhile { it.endsWith(" n ") }
+        rows.forEachIndexed { i, l -> assertTrue(s.startsWith("${i + 1} 0 obj", l.take(10).toInt())) }
+        assertTrue(rows.size > 8)
+    }
+}

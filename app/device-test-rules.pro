@@ -1,0 +1,13 @@
+# Only for the device tests (-PdeviceTest), never in a released APK.
+-keep class com.polemarxos.scanleaf.** { *; }
+-keep class kotlin.** { *; }
+-keep class kotlinx.coroutines.** { *; }
+-keep class androidx.lifecycle.** { *; }
+-keep class androidx.activity.** { *; }
+-keep class androidx.core.** { *; }
+-keep class androidx.tracing.** { *; }
+-keep class com.google.common.util.concurrent.ListenableFuture { *; }
+-keep class androidx.concurrent.** { *; }
+-keep class com.tom_roush.pdfbox.text.** { *; }
+-keep class com.tom_roush.pdfbox.pdmodel.PDDocument { *; }
+-dontwarn **

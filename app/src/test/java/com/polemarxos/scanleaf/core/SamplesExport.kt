@@ -1,0 +1,52 @@
+package com.polemarxos.scanleaf.core
+
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+
+/** Pictures as binary PPM: Android's class path has no desktop image reader. */
+internal fun load(f: File): Img {
+    val b = f.readBytes()
+    var i = 2
+    fun num(): Int { while (b[i] <= 32) i++; var v = 0; while (b[i] > 32) v = v * 10 + (b[i++] - 48); return v }
+    val w = num(); val h = num(); num(); i++
+    return Img(w, h, IntArray(w * h) { k -> val o = i + k * 3; Img.rgb(b[o].toInt() and 255, b[o + 1].toInt() and 255, b[o + 2].toInt() and 255) })
+}
+
+internal fun Img.save(f: File) {
+    f.parentFile?.mkdirs()
+    val o = ByteArray(w * h * 3)
+    for (k in 0 until w * h) { val p = px[k]; o[k * 3] = (p shr 16).toByte(); o[k * 3 + 1] = (p shr 8).toByte(); o[k * 3 + 2] = p.toByte() }
+    f.outputStream().use { it.write("P6\n$w $h\n255\n".toByteArray()); it.write(o) }
+}
+
+/** Runs the engine on real photos (SAMPLES_DIR, .ppm) and writes the results to app/build/samples-out; see tools/samples.py. */
+class SamplesExport {
+    @Test fun export() {
+        val dir = System.getProperty("samplesDir")
+        assumeTrue(dir != null)
+        val out = File("build/samples-out").apply { deleteRecursively(); mkdirs() }
+        val log = StringBuilder()
+        File(dir!!).listFiles()!!.filter { it.extension == "ppm" }.sorted().forEach { f ->
+            val img = load(f)
+            val small = img.shrinkTo(480)
+            repeat(3) { Detector.quick(small) }
+            val t0 = System.nanoTime(); val q = Detector.quick(small)
+            val t1 = System.nanoTime(); val found = Detector.exact(img)
+            val t2 = System.nanoTime()
+            fun line(kind: String, d: Detector.Found?, ns: Long) = log.append(
+                "%s %s %.2f %d %s\n".format(java.util.Locale.US, f.nameWithoutExtension, kind, d?.score ?: 0f, ns / 1_000_000,
+                    d?.quad?.points?.joinToString(" ") { "%.4f %.4f".format(java.util.Locale.US, it.x, it.y) } ?: "-"))
+            line("quick", q, t1 - t0); line("exact", found, t2 - t1)
+            val quad = found?.quad ?: Quad.FULL
+            if (f.name.startsWith("book")) {
+                val (a, b) = Book.split(img, quad)
+                Warp.page(img, a, 1200).save(File(out, f.nameWithoutExtension + "-left.ppm"))
+                Warp.page(img, b, 1200).save(File(out, f.nameWithoutExtension + "-right.ppm"))
+            }
+            val page = Warp.page(img, quad, 1600)
+            for (flt in Filter.entries) Filters.apply(Img(page.w, page.h, page.px.copyOf()), flt).save(File(out, "${f.nameWithoutExtension}-${flt.ordinal + 1}.ppm"))
+        }
+        File(out, "log.txt").writeText(log.toString())
+    }
+}
