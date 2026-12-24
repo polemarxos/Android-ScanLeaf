@@ -205,17 +205,28 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
             ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO))
                 .setResolutionStrategy(ResolutionStrategy(android.util.Size(4080, 3060), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build()).build()
     }
+    val frame = remember { arrayOfNulls<Img>(1) }
     LaunchedEffect(vm.mode) { shutter.reset() }
+    var gaveUp by remember { mutableStateOf<File?>(null) }
+    var waiting by remember { mutableStateOf<File?>(null) }
+    // A camera that never answers must not leave a dead button.
+    LaunchedEffect(waiting) {
+        val f = waiting ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(15_000); gaveUp = f; waiting = null; st.shooting = false; vm.say(R.string.err_photo)
+    }
 
     st.shoot = {
         if (!st.shooting) {
             st.shooting = true
+            // Also after a press of the button: the same page is not taken again by itself.
+            frame[0]?.let { shutter.shot(it) }
             val turned = when (capture.targetRotation) { Surface.ROTATION_90 -> 270; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 90; else -> 0 }
             val live = st.quad?.rotate(turned)
             val f = File(c.cacheDir, "shot").apply { mkdirs() }.let { File(it, Store.newId() + ".jpg") }
+            waiting = f
             capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(c), object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(r: ImageCapture.OutputFileResults) { st.shooting = false; vm.photoTaken(f, live) }
-                override fun onError(e: ImageCaptureException) { st.shooting = false; f.delete(); vm.say(R.string.err_photo) }
+                override fun onImageSaved(r: ImageCapture.OutputFileResults) { if (gaveUp == f) { f.delete(); return }; waiting = null; st.shooting = false; vm.photoTaken(f, live) }
+                override fun onError(e: ImageCaptureException) { f.delete(); if (gaveUp == f) return; waiting = null; st.shooting = false; vm.say(R.string.err_photo) }
             })
         }
     }
@@ -234,11 +245,12 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                     .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy(AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO))
                         .setResolutionStrategy(ResolutionStrategy(android.util.Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()).build()
                 val main = ContextCompat.getMainExecutor(c)
-                look.setAnalyzer(worker) { frame ->
-                    val img = try { small(frame) } finally { frame.close() }
+                look.setAnalyzer(worker) { shot ->
+                    val img = try { small(shot) } finally { shot.close() }
                     val q = Detector.quick(img)?.quad
                     main.execute {
                         if (closed) return@execute
+                        frame[0] = img
                         val old = st.quad
                         // Calmer outline: follow small movements softly, jump on big ones.
                         st.quad = if (q != null && old != null && old.distance(q) < 0.05f) Quad.of(old.points.zip(q.points).map { (a, b) -> a * 0.5f + b * 0.5f }) else q
