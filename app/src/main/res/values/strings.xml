@@ -76,7 +76,7 @@
     <string name="card_front">Front side</string>
     <string name="card_back">Back side</string>
     <string name="card_crop_text">Move the corners to the edges of the card.</string>
-    <string name="book_hint">Fold of the book on the line</string>
+    <string name="book_hint">Whole book in the frame, fold in the middle</string>
     <string name="crop">Crop</string>
     <string name="find_edges">Find edges</string>
     <string name="whole_photo">Whole photo</string>

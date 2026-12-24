@@ -75,7 +75,7 @@
     <string name="card_front">Μπροστινή όψη</string>
     <string name="card_back">Πίσω όψη</string>
     <string name="card_crop_text">Βάλε τις γωνίες στις άκρες της κάρτας.</string>
-    <string name="book_hint">Η ράχη του βιβλίου πάνω στη γραμμή</string>
+    <string name="book_hint">Όλο το βιβλίο στο κάδρο, η ράχη στη μέση</string>
     <string name="crop">Περικοπή</string>
     <string name="find_edges">Εύρεση άκρων</string>
     <string name="whole_photo">Όλη η φωτο</string>

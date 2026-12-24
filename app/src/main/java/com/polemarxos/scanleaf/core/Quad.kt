@@ -79,6 +79,15 @@ class Homography(private val m: DoubleArray) {
 
     fun values() = m.copyOf()
 
+    /** Photo → page (0..1). */
+    fun inverse(p: Pt): Pt {
+        val x = p.x.toDouble(); val y = p.y.toDouble()
+        val u = (m[4] * m[8] - m[5] * m[7]) * x + (m[2] * m[7] - m[1] * m[8]) * y + (m[1] * m[5] - m[2] * m[4])
+        val v = (m[5] * m[6] - m[3] * m[8]) * x + (m[0] * m[8] - m[2] * m[6]) * y + (m[2] * m[3] - m[0] * m[5])
+        val d = (m[3] * m[7] - m[4] * m[6]) * x + (m[1] * m[6] - m[0] * m[7]) * y + (m[0] * m[4] - m[1] * m[3])
+        return Pt((u / d).toFloat(), (v / d).toFloat())
+    }
+
     companion object {
         /** Unit square → quad. */
         fun toQuad(q: Quad): Homography {

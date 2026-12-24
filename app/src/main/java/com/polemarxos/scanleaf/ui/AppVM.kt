@@ -193,11 +193,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         val b = Pictures.decode(f, Pictures.PHOTO_SIDE)
                         Pictures.saveJpeg(b, f, 90)
                         val img = b.toImg()
-                        val found = if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img)?.quad)
+                        val found = if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img, mode == Mode.BOOK)?.quad)
                         // What the live picture showed counts when the photo itself shows less.
                         val quads = if (found.isEmpty() || (mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
                         val p = store.get(doc)?.page(id) ?: return@withContext
-                        val n = divide(doc, p, if (mode == Mode.BOOK) Book.split(img, quads[0]).toList() else quads)
+                        val n = if (mode == Mode.BOOK) Book.split(img, quads[0]).let { divide(doc, p.copy(rotation = it.turn), listOf(it.first, it.second)) } else divide(doc, p, quads)
                         if (n > 1 && cameraDoc == doc && taken > 0) withContext(Dispatchers.Main) { taken += n - 1 }
                     }
                 }

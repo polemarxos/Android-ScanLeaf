@@ -110,5 +110,19 @@ object Demo {
         return b
     }
 
+    /** The same two sheets edge to edge, like an open book. */
+    val spread = Quad(Pt(0.05f, 0.29f), Pt(0.95f, 0.30f), Pt(0.96f, 0.75f), Pt(0.04f, 0.745f))
+
+    fun bookPhoto(): Bitmap {
+        val both = Bitmap.createBitmap(letter.width * 2, letter.height, Bitmap.Config.ARGB_8888)
+        Canvas(both).apply {
+            drawBitmap(letter, 0f, 0f, null); drawBitmap(recipe, letter.width.toFloat(), 0f, null)
+            val x = letter.width.toFloat(); val p = Paint()
+            p.shader = LinearGradient(x - 170f, 0f, x, 0f, 0x00000000, 0x99000000.toInt(), Shader.TileMode.CLAMP); drawRect(x - 170f, 0f, x, letter.height.toFloat(), p)
+            p.shader = LinearGradient(x, 0f, x + 170f, 0f, 0x99000000.toInt(), 0x00000000, Shader.TileMode.CLAMP); drawRect(x, 0f, x + 170f, letter.height.toFloat(), p)
+        }
+        return photo(both, spread)
+    }
+
     fun shot(cache: File): File = File(cache, "shot/demo.jpg").also { Pictures.saveJpeg(photo(letter), it) }
 }

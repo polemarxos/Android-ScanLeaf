@@ -116,8 +116,10 @@ class DeviceTests {
             s.onActivity { vm.splitPage(two.id, two.pages[0].id) }; until("split") { vm.store.get(two.id)!!.pages.size == 3 }
 
             // Book: one photo, two pages.
-            s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.BOOK; vm.photoTaken(Demo.shot(app.cacheDir)); vm.finishCamera() }
-            until("two pages") { vm.store.docs.value.any { it.pages.size == 2 && it.pages.all { p -> p.rev > 0 } } }
+            s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.BOOK; vm.photoTaken(File(app.cacheDir, "book.jpg").also { Pictures.saveJpeg(Demo.bookPhoto(), it) }); vm.finishCamera() }
+            until("two pages") { vm.store.get(vm.cameraDoc!!)?.pages?.let { it.size == 2 && it.all { p -> p.text != null } } == true }
+            vm.store.get(vm.cameraDoc!!)!!.pages.let { (l, r) -> assertTrue(l.text!!, Texts.matches("κεραμικης", l.text!!)); assertTrue(r.text!!, Texts.matches("ζαχαρη", r.text!!)); assertFalse(l.text!!, Texts.matches("ζαχαρη", l.text!!)) }
+            snap("10c-book")
 
             // The real camera of the emulator.
             s.onActivity { vm.home(); vm.startCamera(null) }

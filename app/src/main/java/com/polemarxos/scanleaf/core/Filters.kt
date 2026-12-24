@@ -1,5 +1,6 @@
 package com.polemarxos.scanleaf.core
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -11,8 +12,8 @@ object Filters {
     fun apply(src: Img, f: Filter): Img = when (f) {
         Filter.ORIGINAL -> src
         Filter.NO_SHADOWS -> flatten(src, soft = true)
-        Filter.CLEAN -> curve(flatten(src, soft = false))
-        Filter.GRAY -> gray(curve(flatten(src, soft = false)))
+        Filter.CLEAN -> paper(src).let { curve(flatten(src, false, it), it.pictures) }
+        Filter.GRAY -> paper(src).let { gray(curve(flatten(src, false, it), it.pictures)) }
         Filter.BW -> bw(src)
     }
 
@@ -20,7 +21,7 @@ object Filters {
      * The colour of the bare paper across the page: a small copy where ink is painted over by the paper around it.
      * Shadows change slowly, so they stay in it and can be divided out.
      */
-    private class Paper(val w: Int, val h: Int, val c: Array<FloatArray>, val white: FloatArray)
+    private class Paper(val w: Int, val h: Int, val c: Array<FloatArray>, val white: FloatArray, val pictures: Float)
 
     private fun paper(src: Img): Paper {
         val small = src.resize(max(8, src.w * 96 / max(src.w, src.h)), max(8, src.h * 96 / max(src.w, src.h)))
@@ -37,22 +38,82 @@ object Filters {
             if (bl < 0) { val p = small[x, y]; br = p shr 16 and 255; bg = p shr 8 and 255; bb = p and 255 }
             c[0][y * w + x] = br.toFloat(); c[1][y * w + x] = bg.toFloat(); c[2][y * w + x] = bb.toFloat()
         }
+        // Text goes, larger dark things stay for the next step.
+        for (k in 0..2) c[k] = Detector.spread(Detector.spread(c[k], w, h, 2, true), w, h, 2, false)
+        val ok = bare(c, w, h)
+        val found = ok.count { it }
         val white = FloatArray(3)
         for (k in 0..2) {
-            c[k] = Detector.spread(Detector.spread(c[k], w, h, 5, true), w, h, 5, false)
-            white[k] = c[k].copyOf().also { it.sort() }[(w * h * 0.9).toInt()]
+            val v = FloatArray(found); var i = 0
+            for (j in ok.indices) if (ok[j]) v[i++] = c[k][j]
+            v.sort(); white[k] = if (found > 0) v[(found * 0.8f).toInt().coerceAtMost(found - 1)] else 235f
         }
-        // A photo or a dark block on the page is not a shadow: never lift it all the way.
-        for (k in 0..2) {
-            val floor = white[k] * 0.30f
-            for (i in c[k].indices) c[k][i] = max(c[k][i], floor)
-            c[k] = Detector.smooth(c[k], w, h, 5)
-        }
-        return Paper(w, h, c, white)
+        // Hardly any bare paper (a page full of pictures): even light is assumed.
+        if (found < w * h * 0.04f) for (k in 0..2) c[k].fill(white[k])
+        else fill(c, ok, w, h)
+        for (k in 0..2) c[k] = Detector.smooth(c[k], w, h, 4)
+        // 0 = a page of text, 1 = mostly pictures (a comic, a magazine).
+        return Paper(w, h, c, white, ((0.80f - found / (w * h).toFloat()) / 0.30f).coerceIn(0f, 1f))
     }
 
-    private fun flatten(src: Img, soft: Boolean): Img {
-        val p = paper(src)
+    /**
+     * Which cells are bare paper. It starts from the brightest ones and walks to neighbours of nearly the same brightness
+     * and tint: a shadow gets darker step by step, a black box or a panel starts at once.
+     */
+    private fun bare(c: Array<FloatArray>, w: Int, h: Int): BooleanArray {
+        val light = FloatArray(w * h) { 0.3f * c[0][it] + 0.59f * c[1][it] + 0.11f * c[2][it] }
+        val top = light.copyOf().also { it.sort() }[(w * h * 0.97f).toInt().coerceAtMost(w * h - 1)]
+        fun red(i: Int) = c[0][i] / (light[i] + 8f)
+        fun blue(i: Int) = c[2][i] / (light[i] + 8f)
+        val ok = BooleanArray(w * h)
+        val queue = IntArray(w * h); var head = 0; var tail = 0
+        // The paper's own tint: from the bright cells with the least colour.
+        val bright = light.indices.filter { light[it] > top * 0.80f }.sortedBy { abs(red(it) - 1f) + abs(blue(it) - 1f) }
+        if (bright.isEmpty()) return ok
+        val some = bright.take(max(1, bright.size / 2))
+        val pr = some.map { red(it) }.average().toFloat(); val pb = some.map { blue(it) }.average().toFloat()
+        fun paperTint(i: Int) = abs(red(i) - pr) < 0.14f && abs(blue(i) - pb) < 0.20f
+        for (i in bright) if (paperTint(i)) { ok[i] = true; queue[tail++] = i }
+        while (head < tail) {
+            val i = queue[head++]; val x = i % w; val y = i / w
+            for (d in 0..3) {
+                val nx = x + (if (d == 0) 1 else if (d == 1) -1 else 0); val ny = y + (if (d == 2) 1 else if (d == 3) -1 else 0)
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+                val j = ny * w + nx
+                if (ok[j] || !paperTint(j)) continue
+                val step = light[j] / max(1f, light[i])
+                if (step > 0.86f && light[j] > top * 0.22f) { ok[j] = true; queue[tail++] = j }
+            }
+        }
+        // A cell at the rim of a box is part box: not used.
+        val out = ok.copyOf()
+        for (y in 0 until h) for (x in 0 until w) if (ok[y * w + x]) {
+            for (d in 0..3) {
+                val nx = x + (if (d == 0) 1 else if (d == 1) -1 else 0); val ny = y + (if (d == 2) 1 else if (d == 3) -1 else 0)
+                if (nx in 0 until w && ny in 0 until h && !ok[ny * w + nx] && light[ny * w + nx] < light[y * w + x] * 0.7f) out[y * w + x] = false
+            }
+        }
+        return if (out.count { it } > w * h * 0.04f) out else ok
+    }
+
+    /** Continues the light of the bare paper over the rest, coarse to fine. */
+    private fun fill(c: Array<FloatArray>, ok: BooleanArray, w: Int, h: Int) {
+        if (w < 2 || h < 2 || ok.all { it }) return
+        val sw = (w + 1) / 2; val sh = (h + 1) / 2
+        val small = Array(3) { FloatArray(sw * sh) }; val has = BooleanArray(sw * sh)
+        for (y in 0 until sh) for (x in 0 until sw) {
+            var n = 0; val t = FloatArray(3)
+            for (yy in 2 * y..min(h - 1, 2 * y + 1)) for (xx in 2 * x..min(w - 1, 2 * x + 1)) if (ok[yy * w + xx]) { n++; for (k in 0..2) t[k] += c[k][yy * w + xx] }
+            if (n > 0) { has[y * sw + x] = true; for (k in 0..2) small[k][y * sw + x] = t[k] / n }
+        }
+        fill(small, has, sw, sh)
+        for (k in 0..2) {
+            val soft = Detector.smooth(small[k], sw, sh, 2)
+            for (y in 0 until h) for (x in 0 until w) if (!ok[y * w + x]) c[k][y * w + x] = soft[y / 2 * sw + x / 2]
+        }
+    }
+
+    private fun flatten(src: Img, soft: Boolean, p: Paper = paper(src)): Img {
         val out = Img(src.w, src.h)
         val w = src.w; val h = src.h
         // soft: even light, the paper keeps its own colour. Otherwise the paper becomes white.
@@ -78,10 +139,12 @@ object Filters {
     }
 
     /** White paper, dark ink: everything near white becomes white, everything near black becomes darker. */
-    private fun curve(src: Img): Img {
+    private fun curve(src: Img, pictures: Float): Img {
+        // Dark drawings keep their detail; faint text on plain paper needs the push.
+        val dark = 34f - 28f * pictures; val power = 1.55 - 0.55 * pictures
         val lut = IntArray(256) { i ->
-            val t = ((i - 34f) / (234f - 34f)).coerceIn(0f, 1f)
-            (255 * t.toDouble().pow(1.55)).roundToInt()
+            val t = ((i - dark) / (234f - dark)).coerceIn(0f, 1f)
+            (255 * t.toDouble().pow(power)).roundToInt()
         }
         rows(src.h) { y ->
             for (i in y * src.w until (y + 1) * src.w) {

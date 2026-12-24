@@ -82,6 +82,7 @@ import com.polemarxos.scanleaf.R
 import com.polemarxos.scanleaf.core.AutoShutter
 import com.polemarxos.scanleaf.core.Detector
 import com.polemarxos.scanleaf.core.Img
+import com.polemarxos.scanleaf.core.Pt
 import com.polemarxos.scanleaf.core.Quad
 import com.polemarxos.scanleaf.data.Prefs
 import com.polemarxos.scanleaf.data.Store
@@ -152,7 +153,11 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                     drawPath(p, Mint.copy(alpha = 0.14f + 0.22f * st.hold))
                     drawPath(p, Mint, style = Stroke(3.dp.toPx(), join = StrokeJoin.Round))
                 }
-                if (vm.mode == Mode.BOOK) drawLine(Color.White.copy(alpha = 0.55f), Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), 1.5.dp.toPx())
+                if (vm.mode == Mode.BOOK) {
+                    // Where the pages will be divided; the exact fold is found in the photo.
+                    val (a, b) = st.quads.firstOrNull()?.let { com.polemarxos.scanleaf.core.Book.middle(it, 3f / 4f) } ?: (Pt(0.5f, 0f) to Pt(0.5f, 1f))
+                    drawLine(Color.White.copy(alpha = 0.8f), Offset(a.x * size.width, a.y * size.height), Offset(b.x * size.width, b.y * size.height), 2.dp.toPx())
+                }
             }
             val hint = when {
                 vm.mode == Mode.CARD -> stringResource(if (vm.card.isEmpty()) R.string.card_front else R.string.card_back)
@@ -258,7 +263,7 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                     if (many.size > 1) seen[0] = now
                     // One frame that misses a sheet must not make the outline jump.
                     if (many.size < 2 && several && holding) return@setAnalyzer
-                    val found = many.ifEmpty { listOfNotNull(Detector.quick(img)?.quad) }
+                    val found = many.ifEmpty { listOfNotNull(Detector.quick(img, vm.mode == Mode.BOOK)?.quad) }
                     main.execute {
                         if (closed) return@execute
                         frame[0] = img

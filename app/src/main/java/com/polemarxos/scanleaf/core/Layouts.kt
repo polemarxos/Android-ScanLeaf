@@ -7,41 +7,95 @@ import kotlin.math.roundToInt
 
 /** An open book: finds the fold and gives the two pages. */
 object Book {
-    /** Any page in two: side by side when it is wide, one above the other when it is tall. */
-    fun halves(photo: Img, quad: Quad): Pair<Quad, Quad> {
+    /** The two pages in reading order; [turn] = quarter turns (clockwise) that put a book photographed sideways upright. */
+    data class Pages(val first: Quad, val second: Quad, val turn: Int)
+
+    /**
+     * An open book is wider than it is tall, so the fold runs across its long side, however the phone was held.
+     * [aim] is where the user was asked to put the fold: the middle of the photo.
+     */
+    fun split(photo: Img, quad: Quad, aim: Pt = Pt(0.5f, 0.5f)): Pages {
         val q = quad.scale(photo.w.toFloat(), photo.h.toFloat())
-        if (q.tl.dist(q.tr) + q.bl.dist(q.br) >= q.tl.dist(q.bl) + q.tr.dist(q.br)) return split(photo, quad)
-        val (a, b) = split(photo, Quad(quad.tr, quad.br, quad.bl, quad.tl))
-        return Quad(a.bl, a.tl, a.tr, a.br) to Quad(b.bl, b.tl, b.tr, b.br)
+        val a = Warp.aspect(q, photo.w, photo.h)
+        val upright = quad
+        val sideways = Quad(quad.tr, quad.br, quad.bl, quad.tl)
+        val turned = when {
+            quad == Quad.FULL -> fold(photo, sideways, aim).third > fold(photo, upright, aim).third * 1.2f
+            a > 1.12 -> false
+            a < 1 / 1.12 -> true
+            // Nearly square: the direction with the clearer fold.
+            else -> fold(photo, sideways, aim).third > fold(photo, upright, aim).third
+        }
+        val use = if (turned) sideways else upright
+        val (top, bottom, _) = fold(photo, use, aim)
+        val hm = Homography.toQuad(use)
+        val t = hm.map(top, 0.0); val b = hm.map(bottom, 1.0)
+        val first = Quad(use.tl, t, b, use.bl); val second = Quad(t, use.tr, use.br, b)
+        if (!turned) return Pages(first, second, 0)
+        // Corner names as they are in the photo again; the turn makes the page upright.
+        fun back(x: Quad) = Quad(x.bl, x.tl, x.tr, x.br)
+        return Pages(back(first), back(second), 270)
     }
 
-    fun split(photo: Img, quad: Quad): Pair<Quad, Quad> {
-        val flat = Warp.page(photo, quad, 480, aspect = 1.4)
+    /** Any page in two, by hand: side by side when it is wide, one above the other when it is tall. */
+    fun halves(photo: Img, quad: Quad): Pair<Quad, Quad> {
+        val m = Homography.toQuad(quad).map(0.5, 0.5)
+        return split(photo, quad, m).let { it.first to it.second }
+    }
+
+    /** Ends of the line across the long side, for the guide on the live picture. [ratio] = picture width / height. */
+    fun middle(q: Quad, ratio: Float): Pair<Pt, Pt> {
+        fun len(a: Pt, b: Pt) = kotlin.math.hypot((a.x - b.x) * ratio, a.y - b.y)
+        val m = Homography.toQuad(q)
+        return if (len(q.tl, q.tr) + len(q.bl, q.br) >= len(q.tl, q.bl) + len(q.tr, q.br)) m.map(0.5, 0.0) to m.map(0.5, 1.0) else m.map(0.0, 0.5) to m.map(1.0, 0.5)
+    }
+
+    /**
+     * Where the fold meets the top and the bottom (0..1), and how clear it is. The fold is a dark line that goes through
+     * the whole height, also through the white margins; panels, boxes and gutters stop before them.
+     */
+    private fun fold(photo: Img, quad: Quad, aim: Pt): Triple<Double, Double, Float> {
+        val flat = Warp.page(photo, quad, 560, aspect = 1.4)
         val w = flat.w; val h = flat.h
-        // The fold is a dark line from top to bottom, close to the middle. Two straight ends are enough.
-        fun valley(y0: Int, y1: Int): Double {
-            val col = FloatArray(w)
-            for (x in 0 until w) {
-                val v = IntArray(y1 - y0) { Img.luma(flat[x, y0 + it]) }
-                v.sort()
-                col[x] = v[v.size / 2].toFloat()
+        val g = Detector.smooth(FloatArray(w * h) { Img.luma(flat.px[it]).toFloat() }, w, h, 2)
+        val bands = 50
+        val from = (w * 0.30).toInt(); val to = (w * 0.70).toInt()
+        // For every height: how much darker each point is than the paper on both sides of it, near and further away.
+        val dip = Array(bands) { k ->
+            val y0 = k * h / bands; val y1 = max(y0 + 1, (k + 1) * h / bands)
+            val row = FloatArray(w) { x -> var t = 0f; for (y in y0 until y1) t += g[y * w + x]; t / (y1 - y0) }
+            FloatArray(w) { x ->
+                if (x !in from..to) 0f else {
+                    var best = 0f
+                    for (r in intArrayOf(w / 90, w / 40, w / 16)) {
+                        fun side(d: Int): Float { var t = 0f; for (i in -2..2) t += row[(x + d * r + i).coerceIn(0, w - 1)]; return t / 5 }
+                        val paper = min(side(-1), side(1))
+                        best = max(best, (paper - row[x]) / (paper + 12f))
+                    }
+                    // A black panel is not a clearer fold than a soft shadow.
+                    min(best, 0.30f) / 0.30f
+                }
             }
-            var best = 0f; var at = w / 2
-            for (x in (w * 0.38).toInt()..(w * 0.62).toInt()) {
-                val r = w / 14
-                val around = (col[x - r] + col[x + r]) / 2
-                val near = (col[x - 1] + col[x] + col[x + 1]) / 3
-                val depth = (around - near) * (1 - 1.2f * abs(x - w / 2f) / w)
-                if (depth > best) { best = depth; at = x }
-            }
-            return if (best < 7f) 0.5 else (at + 0.5) / w
         }
-        var top = valley(0, h / 3)
-        var bottom = valley(h * 2 / 3, h)
-        if (abs(top - bottom) > 0.05) { val m = valley(0, h); top = m; bottom = m }
-        val hm = Homography.toQuad(quad)
-        val t = hm.map(top, 0.0); val b = hm.map(bottom, 1.0)
-        return Quad(quad.tl, t, b, quad.bl) to Quad(t, quad.tr, quad.br, b)
+        val p = Homography.toQuad(quad).inverse(aim)
+        val centre = if (p.x in 0.36f..0.64f) p.x * 0.75f + 0.125f else 0.5f
+        var best = 0f; var bt = centre; var bb = centre
+        val most = (w * 0.045).toInt()
+        for (t in from..to) for (b in max(from, t - most)..min(to, t + most)) {
+            var sum = 0f; var all = 0f; var gone = 0
+            for (k in 0 until bands) {
+                val x = t + ((b - t) * (k + 0.5f) / bands).roundToInt()
+                // The margins tell most: only the fold is dark there.
+                val weight = if (k < 4 || k >= bands - 4) 3f else 1f
+                val v = max(dip[k][x], max(dip[k][x - 1], dip[k][x + 1]))
+                if (v < 0.12f) gone++
+                sum += v * weight; all += weight
+            }
+            val away = ((t + b) / 2f / w - centre) / 0.055f
+            val v = sum / all * (1f - 0.6f * gone / bands) * kotlin.math.exp(-away * away / 2)
+            if (v > best) { best = v; bt = (t + 0.5f) / w; bb = (b + 0.5f) / w }
+        }
+        return if (best < 0.10f) Triple(centre.toDouble(), centre.toDouble(), best) else Triple(bt.toDouble(), bb.toDouble(), best)
     }
 }
 

@@ -5,7 +5,8 @@
 - Pages are made flat and get their real shape; corners can be moved by hand with a magnifier
 - Looks: original, no shadows, clean, grey, black and white
 - ID card: both sides on one A4 page, in real size
-- Book: one photo becomes two pages
+- Book: one photo becomes two pages, divided at the fold however the phone is held
+- Comics and magazines: panels and black boxes are not taken for pages, and their colours are kept
 - Several pages in one photo: each sheet becomes its own page; "Split in two" for sheets that touch
 - Reads the text of the pages on the phone (30 languages, downloaded when needed): search, copy, and PDFs with searchable text
 - Signatures: draw once, put on any page, turn and resize

@@ -17,7 +17,8 @@ Document scanner for Android. Point the camera at a page and get a clean PDF. Ev
 - **Removes shadows**; clean colour, grey, and black and white looks
 - **Several pages in one photo**: put them on the table with a little space between, each becomes its own page
 - **ID card**: both sides on one A4 page, in real size
-- **Book**: one photo becomes two pages
+- **Book**: one photo becomes two pages, divided at the fold however you hold the phone
+- **Comics and magazines**: panels and black boxes are not mistaken for pages, colours are kept
 - **Reads the text** on the phone, in 30 languages including Greek: search your documents, copy text, make searchable PDFs
 - **Signatures**: draw once, put on any page
 - **Folders**, search that ignores accents, drag to change the order of pages
@@ -44,5 +45,6 @@ Get `ScanLeaf.apk` from [Releases](https://github.com/polemarxos/Android-ScanLea
 ./gradlew testDebugUnitTest -Pscreenshots --tests '*StoreScreenshots'   # store/screenshots
 bash tools/device_tests.sh                                             # on a connected device or emulator
 python3 tools/samples.py prepare <photos> <work>                       # page finding on real photos
+python3 tools/make_comics.py <work> <comics>                           # made-up comics and books with known corners, then tools/score_comics.py
 ```
 Kotlin + Jetpack Compose. The scanning engine (`core/`: page finding, straightening, shadow removal, PDF writing) is plain Kotlin and runs in ordinary tests. Camera by CameraX, text reading by [Tesseract](https://github.com/tesseract-ocr/tesseract) through [Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android), PDF tools by [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android).

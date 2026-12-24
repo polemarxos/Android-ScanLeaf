@@ -70,9 +70,9 @@ open class LayoutCheck {
             screen("home-nothing") { HomeScreen(vm, h, startSearch = "xyz") }
             screen("home-selected") { HomeScreen(vm, h, setOf("d1", "d3")) }
             for (m in Mode.entries) {
-                val st = CameraState().apply { quads = listOf(Demo.tilt); hold = if (m == Mode.PAGE) 0.6f else 0f }
+                val st = CameraState().apply { quads = listOf(if (m == Mode.BOOK) Demo.spread else Demo.tilt); hold = if (m == Mode.PAGE) 0.6f else 0f }
                 vm.mode = m; vm.taken = if (m == Mode.PAGE) 3 else 0
-                screen("camera-${m.name.lowercase()}") { CameraControls(vm, h, st) { Image(Demo.photo(Demo.letter).asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+                screen("camera-${m.name.lowercase()}") { CameraControls(vm, h, st) { Image((if (m == Mode.BOOK) Demo.bookPhoto() else Demo.photo(Demo.letter)).asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
             }
             vm.mode = Mode.PAGE; vm.taken = 0
             screen("camera-two") { CameraControls(vm, h, CameraState().apply { quads = Demo.pair }) { Image(Demo.pairPhoto().asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }

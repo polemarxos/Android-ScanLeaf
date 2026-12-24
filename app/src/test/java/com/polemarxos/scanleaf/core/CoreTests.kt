@@ -28,7 +28,7 @@ class CoreTests {
             if (x in 0 until w && y in 0 until h) out.px[y * w + x] = Img.rgb((paper shr 16 and 255) * c / 255, (paper shr 8 and 255) * c / 255, (paper and 255) * c / 255)
         }
         for (y in 0 until h) for (x in 0 until w) {
-            val k = 1 - shadow * (x / w.toFloat()) - (if (x + y > 1300) shadow * 0.6f else 0f)
+            val k = 1 - shadow * (x / w.toFloat()) - shadow * 0.6f * ((x + y - 1260) / 80f).coerceIn(0f, 1f)
             val o = out.px[y * w + x]; val n = rnd.nextInt(-5, 6)
             out.px[y * w + x] = Img.rgb(clamp255(((o shr 16 and 255) * k).toInt() + n), clamp255(((o shr 8 and 255) * k).toInt() + n), clamp255(((o and 255) * k).toInt() + n))
         }
@@ -130,11 +130,54 @@ class CoreTests {
         assertTrue("ink $ink", ink in 0.12f..0.36f)
     }
 
+    /** Panels keep their colours and a black box stays black, while the paper around them becomes white. */
+    @Test fun picturesSurvive() {
+        val w = 800; val h = 1200
+        val img = Img(w, h)
+        fun box(x: Int, y: Int) = when { x in 60..740 && y in 60..500 -> Img.rgb(110, 190, 70); x in 60..380 && y in 560..1140 -> Img.rgb(14, 14, 16); x in 430..740 && y in 560..1140 -> Img.rgb(50, 20, 70); else -> Img.rgb(240, 238, 232) }
+        for (y in 0 until h) for (x in 0 until w) { val c = box(x, y); val k = 1 - 0.35f * x / w; img.px[y * w + x] = Img.rgb(((c shr 16 and 255) * k).toInt(), ((c shr 8 and 255) * k).toInt(), ((c and 255) * k).toInt()) }
+        val c = Filters.apply(Img(w, h, img.px.copyOf()), Filter.CLEAN)
+        for (x in listOf(25, 400, 775)) assertTrue("paper", Img.luma(c[x, 30]) > 240)
+        val green = c[400, 280]; assertTrue("green ${green.toString(16)}", (green shr 8 and 255) - (green and 255) > 70 && Img.luma(green) < 215)
+        assertTrue("black", Img.luma(c[220, 850]) < 20)
+        val violet = c[600, 850]; assertTrue("violet ${violet.toString(16)}", (violet and 255) in 30..140 && (violet and 255) - (violet shr 8 and 255) > 18)
+    }
+
     @Test fun splitsBook() {
         val q = Quad(Pt(0.06f, 0.25f), Pt(0.95f, 0.27f), Pt(0.93f, 0.75f), Pt(0.05f, 0.73f))
         val (l, r) = Book.split(photo(q, 0x503828, 0xF0EEE8, fold = true), q)
         val mid = Homography.toQuad(q).map(0.5, 0.0)
+        assertEquals(-mid.x.toDouble() + Homography.toQuad(q).inverse(mid).x + mid.x, 0.5, 1e-3)
         assertTrue("${l.tr} $mid", l.tr.dist(mid) < 0.012f && l.tr == r.tl && l.br == r.bl)
+    }
+
+    /** The phone turned to landscape over the book, lying flat: the photo comes out sideways. */
+    @Test fun splitsBookSideways() {
+        val q = Quad(Pt(0.06f, 0.25f), Pt(0.95f, 0.27f), Pt(0.93f, 0.75f), Pt(0.05f, 0.73f))
+        val up = photo(q, 0x503828, 0xF0EEE8, fold = true)
+        val straight = Book.split(up, q); assertEquals(0, straight.turn)
+        val side = Book.split(up.rotate(90), q.rotate(90)); assertEquals(270, side.turn)
+        assertTrue(side.first.distance(straight.first.rotate(90)) < 0.02f && side.second.distance(straight.second.rotate(90)) < 0.02f)
+    }
+
+    /** Comic pages: white space between panels is not a gap between sheets, and a black panel is not the page. */
+    @Test fun comicPageIsOnePage() {
+        for ((table, paper) in listOf(0x503828 to 0xF0EEE8, 0xC9A878 to 0xF0EEE8, 0xC8C8C8 to 0xF4F4F2)) {
+            val img = photo(tilted, table, paper, 0.15f, fold = false)
+            val hm = Homography.toQuad(tilted.scale(img.w.toFloat(), img.h.toFloat()))
+            val panels = listOf(floatArrayOf(.07f, .05f, .93f, .34f), floatArrayOf(.07f, .37f, .48f, .66f), floatArrayOf(.52f, .37f, .93f, .66f), floatArrayOf(.07f, .69f, .93f, .95f))
+            val inks = listOf(0x101012, 0x3A7D44, 0x7A2F8F, 0x101012)
+            for (j in 0..2600) for (i in 0..2000) {
+                val u = i / 2000f; val v = j / 2600f
+                val k = panels.indexOfFirst { u in it[0]..it[2] && v in it[1]..it[3] }
+                val inside = u in 0.03f..0.97f && v in 0.03f..0.97f
+                if (!inside) continue
+                val p = hm.map(u.toDouble(), v.toDouble()); img.px[p.y.toInt() * img.w + p.x.toInt()] = (255 shl 24) or if (k >= 0) inks[k] else paper
+            }
+            val f = Detector.severalExact(img)
+            assertEquals("${table.toString(16)} ${f.map { it.quad }}", 1, f.size)
+            assertTrue("${table.toString(16)} ${f[0].quad.distance(tilted)}", f[0].quad.distance(tilted) < 0.02f)
+        }
     }
 
     @Test fun idCardRealSize() {
