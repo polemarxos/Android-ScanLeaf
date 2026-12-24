@@ -9,7 +9,7 @@ for l in open("app/build/samples-out/log.txt"):
 def err(q, t):   # largest corner distance, whatever corner comes first
     if q is None: q = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
     return min(np.linalg.norm(np.roll(q, k, 0) - t, axis=1).max() for k in range(4))
-bad = {}; sums = {}
+bad = {}; sums = {}; outline = []
 for n, t in T.items():
     if n not in L: continue
     if n.startswith("page"):
@@ -19,11 +19,17 @@ for n, t in T.items():
         s = [q for k, q in L[n] if k in ("left", "right")]; f = t[4:6]
         # Fold ends against the side both halves share.
         a, b = s; sh = [p for p in a if min(np.linalg.norm(p - r) for r in b) < 1e-3]
-        e = 9 if len(sh) < 2 else min(max(np.linalg.norm(sh[0] - f[0]), np.linalg.norm(sh[1] - f[1])), max(np.linalg.norm(sh[1] - f[0]), np.linalg.norm(sh[0] - f[1]))); ok = e < .04; g = "book " + n.split("_")[2]
+        # How far the cut is from the fold, across it, as a part of the width of the whole book (0.015 = 3 mm of 20 cm).
+        d = f[1] - f[0]; d = d / np.linalg.norm(d); nrm = np.float32([-d[1], d[0]]); width = abs(((t[1] + t[2]) / 2 - (t[0] + t[3]) / 2) @ nrm)
+        ends = sorted(sh, key=lambda p: p @ d) if len(sh) == 2 else None
+        e = 9 if ends is None else max(abs((ends[0] - f[0]) @ nrm), abs((ends[1] - f[1]) @ nrm)) / width; ok = e < .015; g = "book " + n.split("_")[1 if "-" in n else 2]
+        whole = err(dict(L[n]).get("whole"), t[:4]) if "whole" in dict(L[n]) else 0
+        if whole > .035: outline.append(f"{n}({whole:.2f})")
     r = sums.setdefault(g, [0, 0]); r[1] += 1; r[0] += ok
     if not ok: bad[n] = (e, s, t)
 for g, r in sums.items(): print(f"{g:12s} {r[0]}/{r[1]}")
 print("pages", sum(r[0] for g, r in sums.items() if g[0] == "p"), "/", sum(r[1] for g, r in sums.items() if g[0] == "p"), " books", sum(r[0] for g, r in sums.items() if g[0] == "b"), "/", sum(r[1] for g, r in sums.items() if g[0] == "b"))
+print("wrong outline:", len(outline), " ".join(outline))
 print("failed:", " ".join(f"{n}({e:.2f})" for n, (e, _, _) in bad.items()))
 if len(sys.argv) > 2 and bad:
     o = []

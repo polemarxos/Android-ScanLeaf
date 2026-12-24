@@ -65,6 +65,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.zIndex
@@ -146,10 +149,12 @@ fun DocScreen(vm: AppVM, host: Host, id: String, startSelection: Set<String>? = 
             itemsIndexed(order, key = { _, p -> p.id }) { i, p ->
                 val on = chosen?.contains(p.id) == true
                 val lifted = held == p.id
+                val name = stringResource(R.string.page_of, i + 1, order.size)
                 Column(Modifier.zIndex(if (lifted) 1f else 0f).then(if (lifted) Modifier else Modifier.animateItem())
                     .graphicsLayer { if (lifted) { translationX = shift.x; translationY = shift.y; scaleX = 1.04f; scaleY = 1.04f } }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth().aspectRatio(0.72f).shadow(if (lifted) 10.dp else 2.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE9EEEB))
                         .then(if (on) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier)
+                        .semantics { contentDescription = name; if (chosen != null) selected = on }
                         .clickable { val s = chosen; if (s != null) chosen = if (on) s - p.id else s + p.id else if (p.rev > 0) vm.open(Screen.PageView(id, p.id)) }) {
                         PageImage(vm, d, p, 520, Modifier.fillMaxSize())
                         if (on) Icon(Icons.Default.CheckCircle, null, Modifier.align(Alignment.TopEnd).padding(6.dp).size(28.dp).background(Color.White, CircleShape), tint = MaterialTheme.colorScheme.primary)

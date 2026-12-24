@@ -42,7 +42,9 @@ class SamplesExport {
             Detector.severalExact(img).forEachIndexed { i, d -> line("sheet${i + 1}of${many.size}", d, t4 - t3) }
             val quad = found?.quad ?: Quad.FULL
             if (f.name.startsWith("book")) {
-                val (a, b) = Book.split(img, Detector.exact(img, book = true)?.quad ?: Quad.FULL)
+                val whole = Detector.exact(img, book = true)
+                line("whole", whole, 0)
+                val (a, b) = Book.split(img, whole?.quad ?: Quad.FULL)
                 line("left", Detector.Found(a, 1f), 0); line("right", Detector.Found(b, 1f), 0)
                 Warp.page(img, a, 1200).save(File(out, f.nameWithoutExtension + "-left.ppm"))
                 Warp.page(img, b, 1200).save(File(out, f.nameWithoutExtension + "-right.ppm"))

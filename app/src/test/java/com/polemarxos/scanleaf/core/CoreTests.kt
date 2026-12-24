@@ -151,6 +151,26 @@ class CoreTests {
         assertTrue("${l.tr} $mid", l.tr.dist(mid) < 0.012f && l.tr == r.tl && l.br == r.bl)
     }
 
+    /** A thin booklet lies flat: no dark fold, only the strip without print, a trace of light, and the book is not in the middle of the photo. */
+    @Test fun splitsFlatBooklet() {
+        for (table in listOf(0x5A2E22, 0x202022, 0xB8B8B8)) for (off in listOf(-0.06f, 0f, 0.05f)) for (turned in listOf(false, true)) {
+            val q = Quad(Pt(0.12f + off, 0.22f), Pt(0.88f + off, 0.24f), Pt(0.87f + off, 0.72f), Pt(0.11f + off, 0.70f))
+            val img = photo(q, table, 0xF4F2EE, 0.12f, fold = false)
+            val hm = Homography.toQuad(q.scale(img.w.toFloat(), img.h.toFloat()))
+            for (j in 0..1500) for (i in 0..2200) {
+                val u = i / 2200f; val v = j / 1500f; val x = if (u < 0.5f) u else u - 0.5f
+                val line = v in 0.06f..0.93f && (v * 40) % 1f < 0.4f && x in 0.045f..(if ((v * 40).toInt() % 7 == 3) 0.2f else 0.455f) && (u * 90) % 1f < 0.75f
+                val p = hm.map(u.toDouble(), v.toDouble()); val k = p.y.toInt() * img.w + p.x.toInt()
+                img.px[k] = if (line) Img.rgb(40, 40, 40) else if (u < 0.5f) Img.rgb(232, 230, 226) else Img.rgb(224, 222, 218)
+            }
+            val whole = Detector.exact(if (turned) img.rotate(90) else img, book = true)
+            val b = Book.split(if (turned) img.rotate(90) else img, whole!!.quad)
+            val t = Homography.toQuad(q).map(0.5, 0.0); val e = Homography.toQuad(q).map(0.5, 1.0)
+            val got = if (turned) b.first.rotate(270) else b.first
+            assertTrue("table ${table.toString(16)} off $off turned $turned: $got, fold $t $e", got.tr.dist(t) < 0.014f && got.br.dist(e) < 0.014f)
+        }
+    }
+
     /** The phone turned to landscape over the book, lying flat: the photo comes out sideways. */
     @Test fun splitsBookSideways() {
         val q = Quad(Pt(0.06f, 0.25f), Pt(0.95f, 0.27f), Pt(0.93f, 0.75f), Pt(0.05f, 0.73f))

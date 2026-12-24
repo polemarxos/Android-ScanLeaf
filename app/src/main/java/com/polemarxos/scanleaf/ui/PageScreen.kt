@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateRight
@@ -47,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,7 +75,9 @@ fun PageScreen(vm: AppVM, doc: String, page: String) {
     val docs by vm.store.docs.collectAsState()
     val d = docs.firstOrNull { it.id == doc }
     if (d == null || d.pages.isEmpty()) { LaunchedEffect(Unit) { vm.back() }; return }
-    val pager = rememberPagerState(d.pages.indexOfFirst { it.id == page }.coerceAtLeast(0)) { d.pages.size }
+    // Not rememberPagerState: that one comes back to the page seen last time, whichever picture was tapped now.
+    val count by rememberUpdatedState(d.pages.size)
+    val pager = remember { PagerState(d.pages.indexOfFirst { it.id == page }.coerceAtLeast(0)) { count } }
     val p = d.pages[pager.currentPage.coerceIn(d.pages.indices)]
     // Coming back from the crop or signature screen shows the same page.
     LaunchedEffect(p.id) { val i = vm.stack.lastIndex; if (vm.stack[i] is Screen.PageView) vm.stack[i] = Screen.PageView(doc, p.id) }

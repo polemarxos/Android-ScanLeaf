@@ -23,13 +23,105 @@ object Detector {
     private val SIN = FloatArray(ANGLES) { sin(PI * it / ANGLES).toFloat() }
 
     /** For the live picture: quick, a few pixels of error. [book]: both pages are wanted, so the middle of the picture (the fold) lies well inside. */
-    fun quick(img: Img, book: Boolean = false): Found? = search(img.shrinkTo(SMALL), book)
+    fun quick(img: Img, book: Boolean = false): Found? { val s = img.shrinkTo(SMALL); return onPaper(s, search(s, book)) }
 
     /** For a taken photo: quick search, then each side is moved onto the real edge. */
     fun exact(img: Img, book: Boolean = false): Found? {
         val mid = img.shrinkTo(1100)
-        val f = search(mid.shrinkTo(SMALL), book) ?: return null
+        val f = onPaper(mid.shrinkTo(400), search(mid.shrinkTo(SMALL), book)) ?: return null
         return f.copy(quad = refine(mid, f.quad))
+    }
+
+    /**
+     * On a chequered cloth, planks or a carpet the straightest line is often on the table, not on the paper. A side with
+     * only table just inside it moves in to where the light paper begins. Without a shape ([f] null) all four sides must be found so.
+     */
+    private fun onPaper(img: Img, f: Found?): Found? {
+        var now = f
+        // With one side in its place the others show better.
+        repeat(3) { val next = tighter(img, now); if (next === now) return now; now = next }
+        return now
+    }
+
+    private fun tighter(img: Img, f: Found?): Found? {
+        val w = img.w; val h = img.h
+        val q = (f?.quad ?: Quad.FULL).scale(w - 1f, h - 1f)
+        val m = Homography.toQuad(q)
+        val r = max(2, max(w, h) / 90)
+        val rgb = List(3) { c -> closed(FloatArray(w * h) { (img.px[it] shr (16 - 8 * c) and 255).toFloat() }, w, h, r) }
+        fun at(p: Pt): Int? { val x = p.x.roundToInt(); val y = p.y.roundToInt(); return if (x in 0 until w && y in 0 until h) y * w + x else null }
+        fun light(i: Int) = (rgb[0][i] + 2 * rgb[1][i] + rgb[2][i]) / 4
+        // The colour of the paper: the lighter part of the middle.
+        val middle = (0 until 900).mapNotNull { at(m.map(0.25 + 0.5 * (it % 30) / 29, 0.25 + 0.5 * (it / 30) / 29)) }
+        if (middle.size < 400) return f
+        val bright = middle.sortedBy { light(it) }.drop(middle.size / 2)
+        val ref = FloatArray(3) { c -> bright.map { rgb[c][it] }.average().toFloat() }
+        val all = (ref[0] + 2 * ref[1] + ref[2]) / 4
+        if (all < 110) return f
+        // The light falls off over the page: a plane through the light of 5 x 5 places in the middle.
+        val spots = middle.groupBy { (it % w) * 5 / w * 100 + (it / w) * 5 / h }.values.filter { it.size > 12 }.map { c -> val b = c.sortedBy { light(it) }; floatArrayOf(b.map { it % w }.average().toFloat(), b.map { it / w }.average().toFloat(), light(b[b.size * 3 / 4])) }.filter { it[2] > 0.6f * all }
+        val mx = spots.map { it[0] }.average().toFloat(); val my = spots.map { it[1] }.average().toFloat(); val ml = spots.map { it[2] }.average().toFloat()
+        var xx = 1f; var yy = 1f; var xy = 0f; var xl = 0f; var yl = 0f
+        for (c in spots) { val x = c[0] - mx; val y = c[1] - my; val l = c[2] - ml; xx += x * x; yy += y * y; xy += x * y; xl += x * l; yl += y * l }
+        val det = xx * yy - xy * xy
+        val sx = if (spots.size < 5 || det < 1f) 0f else (xl * yy - yl * xy) / det; val sy = if (spots.size < 5 || det < 1f) 0f else (yl * xx - xl * xy) / det
+        fun here(i: Int) = (ml + sx * (i % w - mx) + sy * (i / w - my)).coerceIn(0.62f * all, 1.3f * all)
+        if (spots.isEmpty()) return f
+        fun paper(i: Int): Boolean { val l = light(i); return l > 0.82f * here(i) && (0..2).all { c -> abs(rgb[c][i] / l - ref[c] / all) < 0.09f } }
+        if (middle.count { paper(it) } < middle.size * 0.6f) return f
+        // Light threads and squares of the table are small: they go away, the page stays.
+        val o = max(3, max(w, h) / 28)
+        val mask = spread(spread(FloatArray(w * h) { if (paper(it)) 1f else 0f }, w, h, o, false), w, h, o, true)
+
+        // For each side: how far in the paper begins, as a line s -> a + b * s.
+        val n = 48
+        val moved = Array(4) { side ->
+            fun p(s: Double, d: Double) = when (side) { 0 -> m.map(s, d); 1 -> m.map(1 - d, s); 2 -> m.map(1 - s, 1 - d); else -> m.map(d, 1 - s) }
+            val deep = FloatArray(n) { k ->
+                val s = 0.04 + 0.92 * k / (n - 1); var d = 0.0
+                while (d < 0.46 && at(p(s, d)).let { it == null || mask[it] < 0.5f }) d += 0.004
+                if (d >= 0.46) 9f else d.toFloat()
+            }
+            var line: FloatArray? = null; var most = 0
+            for (i in 0 until n) for (j in i + n / 4 until n) {
+                if (deep[i] > 1 || deep[j] > 1) continue
+                val b = (deep[j] - deep[i]) / (j - i); if (abs(b) * n > 0.3f) continue
+                val a = deep[i] - b * i; val c = deep.indices.count { abs(deep[it] - a - b * it) < 0.010f }
+                if (c > most) { most = c; line = floatArrayOf(a, a + b * (n - 1)) }
+            }
+            val l = line
+            if (l == null || most < n * (if (f == null) 0.6f else 0.55f)) return@Array if (f == null) return f else null
+            if (max(l[0], l[1]) < 0.022f) return@Array null
+            // The light really drops at that line: paper that only gets darker towards its edge has no such step.
+            val steps = (0 until n).count { k -> val d = l[0] + (l[1] - l[0]) * k / (n - 1); val s = 0.04 + 0.92 * k / (n - 1)
+                val u = at(p(s, d + 0.014)); val v = at(p(s, d - 0.016)); u != null && v != null && light(v) < 0.88f * light(u) }
+            if (steps < n * 0.5f) return@Array if (f == null) return f else null
+            if (f != null) {
+                // A coloured frame printed on the page has a colour that is not found outside of it; table does not differ.
+                fun look(from: Float, to: Float): List<Int> = (0 until n).flatMap { k -> (0..8).mapNotNull { z -> at(p(0.04 + 0.92 * k / (n - 1), (from + (to - from) * z / 8).toDouble())) } }.map { img.px[it] }
+                val mean = (l[0] + l[1]) / 2
+                val strip = look(mean * 0.15f, mean * 0.75f); val out = look(-0.12f, -0.01f)
+                if (strip.isNotEmpty() && out.size > n * 2 && (0..2).any { c ->
+                    val x = strip.sumOf { it shr (16 - 8 * c) and 255 } / strip.size; val o2 = out.map { it shr (16 - 8 * c) and 255 }.sorted()
+                    x < o2[o2.size / 12] - 14 || x > o2[o2.size * 11 / 12] + 14
+                }) return@Array null
+            }
+            // Ends of the line at the corners of the old shape.
+            val e = (l[1] - l[0]) / 0.92f * 0.04f
+            val u = p(0.0, (l[0] - e).toDouble()); val v = p(1.0, (l[1] + e).toDouble())
+            floatArrayOf(u.x, u.y, v.x - u.x, v.y - u.y)
+        }
+        if (moved.all { it == null }) return f
+        val p = q.points
+        val lines = List(4) { i -> moved[i] ?: floatArrayOf(p[i].x, p[i].y, p[(i + 1) % 4].x - p[i].x, p[(i + 1) % 4].y - p[i].y) }
+        val out = List(4) { i ->
+            val s = lines[(i + 3) % 4]; val t = lines[i]
+            val d = s[2] * t[3] - s[3] * t[2]; if (abs(d) < 1e-3f) return f
+            val k = ((t[0] - s[0]) * t[3] - (t[1] - s[1]) * t[2]) / d
+            Pt(((s[0] + s[2] * k) / (w - 1)).coerceIn(0f, 1f), ((s[1] + s[3] * k) / (h - 1)).coerceIn(0f, 1f))
+        }
+        val better = Quad.of(out)
+        return if (better.isConvex() && better.area() > 0.12f) Found(better, f?.score ?: 0.5f) else f
     }
 
     private const val WIDE = 320

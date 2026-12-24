@@ -158,7 +158,7 @@ object Warp {
         return sample(src, cut, nw, nh)
     }
 
-    private fun sample(src: Img, q: Quad, nw: Int, nh: Int): Img {
+    fun sample(src: Img, q: Quad, nw: Int, nh: Int): Img {
         val m = Homography.toQuad(q).values()
         val out = Img(nw, nh)
         val sw = src.w; val sh = src.h; val s = src.px
