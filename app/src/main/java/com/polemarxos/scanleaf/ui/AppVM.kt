@@ -150,10 +150,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         return store.put(Doc(Store.newId(), s(R.string.new_title, date), folder, now))
     }
 
-    fun photoTaken(f: File, live: List<Quad> = emptyList()) {
+    /** [chosen]: [live] holds the one shape the user tapped. */
+    fun photoTaken(f: File, live: List<Quad> = emptyList(), chosen: Boolean = false) {
         if (mode == Mode.CARD) {
             viewModelScope.launch {
-                val q = withContext(Dispatchers.Default) { runCatching { Detector.exact(Pictures.decode(f, 1600).toImg())?.quad }.getOrNull() }
+                val q = withContext(Dispatchers.Default) { runCatching { val img = Pictures.decode(f, 1600).toImg(); if (chosen && live.isNotEmpty()) Detector.chosen(img, live[0]) else Detector.exact(img)?.quad }.getOrNull() }
                 card += CardSide(f, q ?: live.firstOrNull() ?: Quad(com.polemarxos.scanleaf.core.Pt(.1f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .7f), com.polemarxos.scanleaf.core.Pt(.1f, .7f)))
                 if (card.size == 2) openCardCrop()
             }
@@ -162,7 +163,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val doc = cameraDoc?.takeIf { store.get(it) != null } ?: newDoc().id.also { cameraDoc = it }
         val id = add(doc) { f.copyTo(it, true); f.delete() } ?: return
         taken++
-        process(doc, id, live, mode)
+        process(doc, id, live, mode, chosen)
     }
 
     fun openCardCrop() { if (card.isNotEmpty() && top == Screen.Camera) { stack.removeAt(stack.lastIndex); stack.add(Screen.CardCrop) } }
@@ -174,7 +175,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     private fun add(doc: String, write: (File) -> Unit): String? {
-        val p = Page(Store.newId(), filter = Prefs.value.filter)
+        val p = Page(Store.newId(), filter = Prefs.value.filter, flat = Prefs.value.flat)
         return try {
             store.docDir(doc).mkdirs()
             write(store.photo(doc, p.id))
@@ -183,7 +184,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { fail(e); null }
     }
 
-    private fun process(doc: String, id: String, live: List<Quad>, mode: Mode) {
+    private fun process(doc: String, id: String, live: List<Quad>, mode: Mode, chosen: Boolean = false) {
         working += id
         viewModelScope.launch {
             try {
@@ -193,11 +194,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         val b = Pictures.decode(f, Pictures.PHOTO_SIDE)
                         Pictures.saveJpeg(b, f, 90)
                         val img = b.toImg()
-                        val found = if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img, mode == Mode.BOOK)?.quad)
+                        val found = if (chosen && live.isNotEmpty()) listOf(Detector.chosen(img, live[0])) else if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img, mode == Mode.BOOK)?.quad)
                         // What the live picture showed counts when the photo itself shows less.
-                        val quads = if (found.isEmpty() || (mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
+                        val quads = if (found.isEmpty() || (!chosen && mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
                         val p = store.get(doc)?.page(id) ?: return@withContext
-                        val n = if (mode == Mode.BOOK) Book.split(img, quads[0]).let { divide(doc, p.copy(rotation = it.turn), listOf(it.first, it.second)) } else divide(doc, p, quads)
+                        val n = if (mode == Mode.BOOK) Book.split(img, quads[0]).let { divide(doc, p.copy(rotation = it.turn), listOf(it.first, it.second), it.bound) } else divide(doc, p, quads)
                         if (n > 1 && cameraDoc == doc && taken > 0) withContext(Dispatchers.Main) { taken += n - 1 }
                     }
                 }
@@ -211,9 +212,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     }
 
     /** Puts one page for each part of the photo in the place of [p]. Every page keeps the whole photo, so its edges can still be moved. */
-    private fun divide(doc: String, p: Page, parts: List<Quad>): Int {
+    private fun divide(doc: String, p: Page, parts: List<Quad>, bound: List<Int>? = null): Int {
         val pages = parts.mapIndexed { i, q ->
-            val page = if (i == 0) p.copy(quad = q) else p.copy(id = Store.newId(), quad = q, rev = 0, signs = emptyList()).also { store.photo(doc, p.id).copyTo(store.photo(doc, it.id), true) }
+            val page = if (i == 0) p.copy(quad = q, bound = bound?.get(i) ?: -1) else p.copy(id = Store.newId(), quad = q, bound = bound?.get(i) ?: -1, rev = 0, signs = emptyList()).also { store.photo(doc, p.id).copyTo(store.photo(doc, it.id), true) }
             Pictures.render(store, doc, page)
         }
         store.edit(doc) { d -> d.copy(pages = d.pages.flatMap { if (it.id == p.id) pages else listOf(it) }) }
@@ -311,11 +312,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                             val p = store.get(doc)?.page(id) ?: return@withContext
                             val want = f(p)
                             if (want == p) return@withContext
-                            val moved = want.quad != p.quad || want.rotation != p.rotation
+                            val moved = want.quad != p.quad || want.rotation != p.rotation || want.flat != p.flat
                             val done = Pictures.render(store, doc, want)
                             val old = store.result(doc, p)
                             store.editPage(doc, id) {
-                                it.copy(quad = done.quad, rotation = done.rotation, filter = done.filter, w = done.w, h = done.h, rev = done.rev, signs = done.signs,
+                                it.copy(quad = done.quad, rotation = done.rotation, flat = done.flat, filter = done.filter, w = done.w, h = done.h, rev = done.rev, signs = done.signs,
                                     text = if (moved) null else it.text, words = if (moved) emptyList() else it.words)
                             }
                             old.delete()

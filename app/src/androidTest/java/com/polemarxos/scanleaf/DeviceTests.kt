@@ -137,6 +137,8 @@ class DeviceTests {
             s.onActivity { vm.home(); vm.startCamera(null) }
             Thread.sleep(6000); snap("11-camera")
             val before = vm.store.docs.value.size
+            // A tap on the live picture (the window of the emulator's room, or bare floor) must not disturb anything.
+            clear(); device.click(device.displayWidth / 8, device.displayHeight / 2); Thread.sleep(2500); snap("11b-tapped")
             clear(); val button = device.wait(Until.findObject(By.desc(app.getString(R.string.take_photo))), 10_000)
             assertNotNull("shutter", button); button.click()
             until("photo") { vm.taken == 1 }; until("photo page") { vm.store.docs.value.size == before + 1 && vm.store.docs.value.all { d2 -> d2.pages.all { it.rev > 0 } } }

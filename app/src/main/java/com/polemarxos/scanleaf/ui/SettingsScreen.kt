@@ -62,6 +62,7 @@ fun SettingsScreen(vm: AppVM, host: Host) {
             Group(R.string.g_scan, Icons.Default.DocumentScanner) {
                 Toggle(R.string.s_auto, R.string.s_auto_text, s.autoShoot) { v -> Prefs.update { it.copy(autoShoot = v) } }
                 Toggle(R.string.s_sheets, R.string.s_sheets_text, s.sheets) { v -> Prefs.update { it.copy(sheets = v) } }
+                Toggle(R.string.s_flat, R.string.s_flat_text, s.flat) { v -> Prefs.update { it.copy(flat = v) } }
                 Item(R.string.s_filter, stringResource(filterName(s.filter))) { pick(R.string.s_filter, Filter.entries, s.filter, ::filterName) { v -> Prefs.update { it.copy(filter = v) } } }
             }
             Group(R.string.g_text, Icons.Default.TextFields) {

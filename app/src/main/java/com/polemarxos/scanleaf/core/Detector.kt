@@ -124,6 +124,56 @@ object Detector {
         return if (better.isConvex() && better.area() > 0.12f) Found(better, f?.score ?: 0.5f) else f
     }
 
+    /** Every clear shape in the picture, best first, also those that lie inside of others: a photo on a page, one panel, one card of many. */
+    private fun shapes(img: Img, most: Int, fits: (Quad) -> Boolean): List<Found> {
+        val e = edges(img, 3); val all = ArrayList<Found>()
+        each(e, 0.03f) { q, mean, low, bright, _, area ->
+            if (mean > 0.42f && low > 0.24f) {
+                val u = Quad.sorted(q.points.map { Pt((it.x / (e.w - 1)).coerceIn(0f, 1f), (it.y / (e.h - 1)).coerceIn(0f, 1f)) })
+                // Bare table between a sheet and the border of the photo is not a shape: with one side on the border the light must change at the others all along.
+                val c = u.points; val border = (0..3).any { i -> val a = c[i]; val b = c[(i + 1) % 4]; (a.x < 0.01f && b.x < 0.01f) || (a.y < 0.01f && b.y < 0.01f) || (a.x > 0.99f && b.x > 0.99f) || (a.y > 0.99f && b.y > 0.99f) }
+                if (border && !framed(img, u)) return@each
+                if (fits(u)) all += Found(u, (0.6f * mean + 0.4f * low + 0.08f * bright) * (0.93f + 0.07f * min(1f, sqrt(area / 0.5f))))
+            }
+        }
+        val out = ArrayList<Found>()
+        for (f in all.sortedByDescending { it.score }) { if (out.size >= most) break; if (out.none { it.quad.distance(f.quad) < 0.07f }) out += f }
+        return out
+    }
+
+    /** Each side inside the photo has another colour just outside of it than just inside, nearly all along. */
+    private fun framed(img: Img, q: Quad): Boolean {
+        val m = Homography.toQuad(q.scale(img.w - 1f, img.h - 1f))
+        for (side in 0..3) {
+            var seen = 0; var differs = 0
+            for (k in 0 until 24) {
+                val t = (k + 0.5) / 24
+                fun at(d: Double): Int? { val p = when (side) { 0 -> m.map(t, d); 1 -> m.map(1 - d, t); 2 -> m.map(t, 1 - d); else -> m.map(d, t) }; val x = p.x.roundToInt(); val y = p.y.roundToInt(); return if (x in 0 until img.w && y in 0 until img.h) img[x, y] else null }
+                val a = at(0.018) ?: continue; val b = at(-0.018) ?: continue
+                seen++; if (abs(Img.luma(a) - Img.luma(b)) > 18 || abs(warm(a) - warm(b)) > 18) differs++
+            }
+            if (seen > 5 && differs < seen * 0.8f) return false
+        }
+        return true
+    }
+
+    /** The shapes around a point that was tapped, best first. */
+    fun around(img: Img, p: Pt): List<Quad> = shapes(img.shrinkTo(SMALL), 6) { inside(p, it) }.map { it.quad }.let { l ->
+        // After the clearest one first those inside of it, then the larger ones.
+        val sheet = severalQuick(img).takeIf { it.size > 1 }?.firstOrNull { inside(p, it.quad) }?.quad
+        val first = sheet ?: l.firstOrNull() ?: return emptyList()
+        listOf(first) + l.filter { it.distance(first) >= 0.07f }.sortedBy { it.area() > first.area() }
+    }
+
+    /** The same shape again a moment later, or null when it cannot be seen now. */
+    fun follow(img: Img, q: Quad): Quad? = shapes(img.shrinkTo(SMALL), 1) { it.distance(q) < 0.09f }.firstOrNull()?.quad
+
+    /** A shape chosen on the live picture, with its exact sides in the photo. */
+    fun chosen(img: Img, q: Quad): Quad {
+        val mid = img.shrinkTo(1100)
+        return refine(mid, follow(mid, q) ?: q)
+    }
+
     private const val WIDE = 320
 
     /**
@@ -447,7 +497,7 @@ object Detector {
     }
 
     /** Every four-sided shape the lines make: support of its sides (mean, weakest), brightness step, how much is outermost, part of the picture. */
-    private fun each(e: Edges, use: (Quad, Float, Float, Float, Float, Float) -> Unit) {
+    private fun each(e: Edges, least: Float = 0.07f, use: (Quad, Float, Float, Float, Float, Float) -> Unit) {
         val ls = lines(e)
         val w = e.w; val h = e.h
         val frameArea = w.toFloat() * h
@@ -474,7 +524,7 @@ object Detector {
             val quad = Quad(ac, bc, bd, ad)
             if (!quad.isConvex()) continue
             val area = quad.area() / frameArea
-            if (area < 0.07f) continue
+            if (area < least) continue
             val s1 = ac.dist(bc); val s2 = bc.dist(bd); val s3 = bd.dist(ad); val s4 = ad.dist(ac)
             if (min(s1, s3) / max(s1, s3) < 0.4f || min(s2, s4) / max(s2, s4) < 0.4f) continue
             if (min(s1 + s3, s2 + s4) / max(s1 + s3, s2 + s4) < 0.12f) continue

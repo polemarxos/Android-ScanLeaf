@@ -262,4 +262,53 @@ class CoreTests {
         rows.forEachIndexed { i, l -> assertTrue(s.startsWith("${i + 1} 0 obj", l.take(10).toInt())) }
         assertTrue(rows.size > 8)
     }
+
+    /** Tapping chooses: each of two sheets, a picture on one of them after the second tap, and it is followed when the hand moves. */
+    @Test fun tapChooses() {
+        fun scene(dx: Int): Img {
+            val img = Img(600, 800); val rnd = Random(4)
+            fun box(x0: Int, y0: Int, x1: Int, y1: Int, c: Int) { for (y in y0..y1) for (x in x0 + dx..x1 + dx) img.px[y * 600 + x] = c }
+            img.px.fill(Img.rgb(92, 66, 48))
+            box(30, 200, 285, 560, Img.rgb(238, 236, 230)); box(325, 200, 575, 560, Img.rgb(238, 236, 230)); box(350, 230, 550, 400, Img.rgb(60, 100, 140))
+            for (i in img.px.indices) { val n = rnd.nextInt(-5, 6); val p = img.px[i]; img.px[i] = Img.rgb(clamp255((p shr 16 and 255) + n), clamp255((p shr 8 and 255) + n), clamp255((p and 255) + n)) }
+            return img
+        }
+        fun q(x0: Int, y0: Int, x1: Int, y1: Int) = Quad(Pt(x0 / 600f, y0 / 800f), Pt(x1 / 600f, y0 / 800f), Pt(x1 / 600f, y1 / 800f), Pt(x0 / 600f, y1 / 800f))
+        val a = scene(0); val left = q(30, 200, 285, 560); val right = q(325, 200, 575, 560); val pic = q(350, 230, 550, 400)
+        val p = Picker(); assertNull(p.feed(a))
+        p.tap(Pt(0.2f, 0.4f)); assertTrue("left ${p.feed(a)}", p.quad!!.distance(left) < 0.03f)
+        p.tap(Pt(0.75f, 0.4f)); val first = p.feed(a)!!; p.tap(Pt(0.76f, 0.4f)); val second = p.feed(a)!!
+        val both = listOf(first, second)
+        assertTrue("$both", both.any { it.distance(right) < 0.03f } && both.any { it.distance(pic) < 0.03f })
+        // Moves with the hand, and the photo gives the exact sides.
+        val shifted = q(if (second.distance(pic) < 0.03f) 370 else 345, if (second.distance(pic) < 0.03f) 230 else 200, if (second.distance(pic) < 0.03f) 570 else 595, if (second.distance(pic) < 0.03f) 400 else 560)
+        repeat(6) { p.feed(scene(20)) }; assertTrue("moved ${p.quad}", p.quad!!.distance(shifted) < 0.02f)
+        assertTrue(Detector.chosen(scene(20), second).distance(shifted) < 0.012f)
+        p.tap(Pt(0.5f, 0.05f)); assertNull(p.feed(a))
+    }
+
+    /** Lines that sink towards the fold come out straight, straight ones stay as they are, and nothing printed is lost. */
+    @Test fun straightensLines() {
+        fun page(bend: Float): Img {
+            val w = 1000; val h = 1400; val img = Img(w, h); val rnd = Random(2)
+            val gaps = Array(60) { BooleanArray(80) { rnd.nextInt(6) == 0 } }
+            for (y in 0 until h) for (x in 0 until w) {
+                val d = bend * h * kotlin.math.exp(-(w - x) / 140f); val v = y / h.toFloat(); val yy = (y - d * (1 - v) + d * 0.6f * v) / 30f
+                val r = yy.toInt(); val on = r in 2..44 && x in 80..930 && yy % 1f < 0.4f && !gaps[r][x / 13] && x % 13 < 9
+                img.px[y * w + x] = if (on) Img.rgb(45, 45, 45) else Img.rgb(240, 238, 234)
+            }
+            return img
+        }
+        assertNull(Flatten.find(page(0f), Quad.FULL, 0))
+        val bent = page(0.045f)
+        for (turn in listOf(0, 90, 180, 270)) {
+            val photo = bent.rotate((360 - turn) % 360)
+            val c = Flatten.find(photo, Quad.FULL, turn, Flatten.Bound.RIGHT); assertNotNull("turn $turn", c)
+            assertTrue("${c!!.top.last()}", c.top.last() in 0.018f..0.05f && abs(c.top.first()) < 0.004f && c.bottom.last() < 0f)
+            val flat = Flatten.page(photo, Quad.FULL, 1400, turn, c)
+            assertTrue(flat.w < flat.h && abs(flat.w - 1000) < 3)
+            // Straight now: nothing more to do.
+            assertTrue(Flatten.find(flat, Quad.FULL, 0).let { it == null || it.size < 0.006f })
+        }
+    }
 }

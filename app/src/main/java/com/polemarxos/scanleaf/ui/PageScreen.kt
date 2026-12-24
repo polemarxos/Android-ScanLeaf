@@ -29,6 +29,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Draw
@@ -95,6 +96,8 @@ fun PageScreen(vm: AppVM, doc: String, page: String) {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.more)) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(stringResource(R.string.split_page)) }, { menu = false; if (p.signs.isEmpty()) vm.splitPage(doc, p.id) else split = true }, enabled = !busy)
+                    DropdownMenuItem({ Text(stringResource(R.string.flat_page)) }, { menu = false; vm.change(doc, listOf(p.id)) { it.copy(flat = !p.flat) } }, enabled = !busy, trailingIcon = { if (p.flat) Icon(Icons.Default.Check, stringResource(R.string.on)) })
+                    if (d.pages.size > 1) DropdownMenuItem({ Text(stringResource(R.string.flat_all)) }, { menu = false; vm.change(doc, d.pages.map { it.id }) { it.copy(flat = true) } })
                     if (d.pages.size > 1) DropdownMenuItem({ Text(stringResource(R.string.filter_all, stringResource(filterName(p.filter)))) }, { menu = false; vm.change(doc, d.pages.map { it.id }) { it.copy(filter = p.filter) } })
                 }
             }

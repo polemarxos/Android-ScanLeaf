@@ -31,6 +31,10 @@ data class Page(
     val text: String? = null,
     val words: List<Word> = emptyList(),
     val signs: List<Placed> = emptyList(),
+    /** Curved lines are made straight. */
+    val flat: Boolean = false,
+    /** The side of the photo's page that is bound into a book: 0 top, 1 right, 2 bottom, 3 left; -1 = none. */
+    val bound: Int = -1,
 ) {
     val aspect get() = if (w > 0 && h > 0) w.toFloat() / h else 0.707f
 }
@@ -223,7 +227,7 @@ class Store(private val root: File) {
         private fun json(d: Doc) = JSONObject().put("id", d.id).put("title", d.title).put("folder", d.folder).put("created", d.created).put("modified", d.modified)
             .put("pages", JSONArray().also { a ->
                 for (p in d.pages) a.put(JSONObject().put("id", p.id).put("quad", floats(p.quad.points.flatMap { listOf(it.x, it.y) }))
-                    .put("rotation", p.rotation).put("filter", p.filter.name).put("w", p.w).put("h", p.h).put("rev", p.rev).putOpt("text", p.text)
+                    .put("rotation", p.rotation).put("filter", p.filter.name).put("w", p.w).put("h", p.h).put("rev", p.rev).put("flat", p.flat).put("bound", p.bound).putOpt("text", p.text)
                     .put("words", JSONArray().also { w -> p.words.forEach { x -> w.put(x.text); w.put(floats(listOf(x.l, x.t, x.r, x.b))) } })
                     .put("signs", JSONArray().also { s ->
                         p.signs.forEach { x -> s.put(JSONObject().put("sign", json(x.sign)).put("at", floats(listOf(x.x, x.y, x.width, x.angle))).put("color", x.color)) }
@@ -239,7 +243,7 @@ class Store(private val root: File) {
                     runCatching { Filter.valueOf(p.getString("filter")) }.getOrDefault(Filter.ORIGINAL), p.optInt("w"), p.optInt("h"), p.optInt("rev"),
                     if (p.has("text")) p.getString("text") else null,
                     List(w.length() / 2) { k -> val b = w.getJSONArray(k * 2 + 1); Word(w.getString(k * 2), b.f(0), b.f(1), b.f(2), b.f(3)) },
-                    List(s.length()) { k -> val x = s.getJSONObject(k); val a = x.getJSONArray("at"); Placed(readSign(x.getJSONObject("sign")), a.f(0), a.f(1), a.f(2), a.f(3), x.getInt("color")) })
+                    List(s.length()) { k -> val x = s.getJSONObject(k); val a = x.getJSONArray("at"); Placed(readSign(x.getJSONObject("sign")), a.f(0), a.f(1), a.f(2), a.f(3), x.getInt("color")) }, p.optBoolean("flat"), p.optInt("bound", -1))
             })
         }
     }

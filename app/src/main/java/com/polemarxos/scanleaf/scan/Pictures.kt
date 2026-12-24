@@ -13,6 +13,7 @@ import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
 import com.polemarxos.scanleaf.core.Filter
 import com.polemarxos.scanleaf.core.Filters
+import com.polemarxos.scanleaf.core.Flatten
 import com.polemarxos.scanleaf.core.Img
 import com.polemarxos.scanleaf.core.Ink
 import com.polemarxos.scanleaf.core.Warp
@@ -76,7 +77,10 @@ object Pictures {
     /** Draws the finished page from its photo again and returns the page with its new size. */
     fun render(store: Store, doc: String, p: Page): Page {
         val src = decode(store.photo(doc, p.id), PHOTO_SIDE).toImg()
-        val page = Filters.apply(Warp.page(src, p.quad, PAGE_SIDE).rotate(p.rotation), p.filter)
+        // The bound side turns with the page.
+        val side = when (if (p.bound < 0) -1 else (p.bound + p.rotation / 90) % 4) { 1 -> Flatten.Bound.RIGHT; 3 -> Flatten.Bound.LEFT; else -> Flatten.Bound.NONE }
+        val curve = if (p.flat) Flatten.find(src, p.quad, p.rotation, side) else null
+        val page = Filters.apply(if (curve != null) Flatten.page(src, p.quad, PAGE_SIDE, p.rotation, curve) else Warp.page(src, p.quad, PAGE_SIDE).rotate(p.rotation), p.filter)
         val next = p.copy(w = page.w, h = page.h, rev = p.rev + 1)
         val b = page.toBitmap()
         val out = store.result(doc, next)

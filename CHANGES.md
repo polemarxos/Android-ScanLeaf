@@ -6,6 +6,8 @@
 - Looks: original, no shadows, clean, grey, black and white
 - ID card: both sides on one A4 page, in real size
 - Book: one photo becomes two pages, divided at the fold however the phone is held, also for thin booklets where the fold hardly shows
+- Curved lines are made straight: books near the fold, folded letters, paper that does not lie flat; can be switched off for each page
+- Tap on the live picture to choose what to scan: one sheet, a card, a picture; tap again for the next shape there
 - The edges of a page are found on patterned tablecloths, planks and carpets too
 - Comics and magazines: panels and black boxes are not taken for pages, and their colours are kept
 - Several pages in one photo: each sheet becomes its own page; "Split in two" for sheets that touch

@@ -140,6 +140,15 @@ object Warp {
         return r
     }
 
+    /** Width and height of the finished page. */
+    fun size(src: Img, quad: Quad, maxSide: Int): Pair<Int, Int> {
+        val q = quad.scale(src.w.toFloat(), src.h.toFloat())
+        val r = if (quad == Quad.FULL) src.w.toDouble() / src.h else snap(aspect(q, src.w, src.h))
+        val oh = max(max(q.tl.dist(q.bl), q.tr.dist(q.br)).toDouble(), max(q.tl.dist(q.tr), q.bl.dist(q.br)) / r)
+        val s = min(1.0, maxSide / max(oh * r, oh))
+        return max(8, (oh * r * s).roundToInt()) to max(8, (oh * s).roundToInt())
+    }
+
     /** Cuts the page out of the photo and makes it flat. */
     fun page(src: Img, quad: Quad, maxSide: Int, aspect: Double? = null): Img {
         val q = quad.scale(src.w.toFloat(), src.h.toFloat())

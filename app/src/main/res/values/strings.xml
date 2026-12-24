@@ -179,6 +179,13 @@
     <string name="s_auto_text">Takes the photo when the page is steady</string>
     <string name="s_sheets">Several pages in one photo</string>
     <string name="s_sheets_text">Leave a little space between them. Each becomes its own page.</string>
+    <string name="pick_hint">Tap what you want to scan</string>
+    <string name="picked_hint">Tap again for another shape, or outside to undo</string>
+    <string name="s_flat">Straighten curved lines</string>
+    <string name="s_flat_text">For books near the fold and paper that does not lie flat.</string>
+    <string name="flat_page">Straighten curved lines</string>
+    <string name="flat_all">Straighten all pages</string>
+    <string name="on">On</string>
     <string name="split_page">Split in two</string>
     <string name="split_do">Split</string>
     <string name="split_signs">The signature on this page will be removed.</string>

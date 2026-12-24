@@ -9,7 +9,10 @@ import kotlin.math.sqrt
 /** An open book: finds the fold and gives the two pages. */
 object Book {
     /** The two pages in reading order; [turn] = quarter turns (clockwise) that put a book photographed sideways upright. */
-    data class Pages(val first: Quad, val second: Quad, val turn: Int)
+    data class Pages(val first: Quad, val second: Quad, val turn: Int) {
+        /** The bound side of each page as it lies in the photo: 0 top, 1 right, 2 bottom, 3 left. */
+        val bound get() = if (turn == 0) listOf(1, 3) else listOf(2, 0)
+    }
 
     /**
      * An open book is wider than it is tall, so the fold runs across its long side, however the phone was held.

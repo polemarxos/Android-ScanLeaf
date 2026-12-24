@@ -82,6 +82,7 @@ import com.polemarxos.scanleaf.R
 import com.polemarxos.scanleaf.core.AutoShutter
 import com.polemarxos.scanleaf.core.Detector
 import com.polemarxos.scanleaf.core.Img
+import com.polemarxos.scanleaf.core.Picker
 import com.polemarxos.scanleaf.core.Pt
 import com.polemarxos.scanleaf.core.Quad
 import com.polemarxos.scanleaf.data.Prefs
@@ -96,6 +97,8 @@ class CameraState {
     var torch by mutableStateOf(false)
     var hasTorch by mutableStateOf(true)
     var shooting by mutableStateOf(false)
+    /** The outline was chosen by tapping. */
+    var picked by mutableStateOf(false)
     var shoot: () -> Unit = {}
 }
 
@@ -150,7 +153,8 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
             Canvas(Modifier.fillMaxSize()) {
                 for (q in st.quads) {
                     val p = Path().apply { q.points.forEachIndexed { i, v -> if (i == 0) moveTo(v.x * size.width, v.y * size.height) else lineTo(v.x * size.width, v.y * size.height) }; close() }
-                    drawPath(p, Mint.copy(alpha = 0.14f + 0.22f * st.hold))
+                    drawPath(p, Mint.copy(alpha = (if (st.picked) 0.30f else 0.14f) + 0.22f * st.hold))
+                    if (st.picked) drawPath(p, Color.White, style = Stroke(7.dp.toPx(), join = StrokeJoin.Round))
                     drawPath(p, Mint, style = Stroke(3.dp.toPx(), join = StrokeJoin.Round))
                 }
                 if (vm.mode == Mode.BOOK) {
@@ -160,10 +164,12 @@ fun CameraControls(vm: AppVM, host: Host, st: CameraState, preview: @Composable 
                 }
             }
             val hint = when {
+                st.picked -> stringResource(R.string.picked_hint)
                 vm.mode == Mode.CARD -> stringResource(if (vm.card.isEmpty()) R.string.card_front else R.string.card_back)
                 vm.mode == Mode.BOOK -> stringResource(R.string.book_hint)
                 st.quads.size > 1 -> pluralStringResource(R.plurals.pages, st.quads.size, st.quads.size)
                 st.hold > 0f && s.autoShoot -> stringResource(R.string.hold_still)
+                !s.autoShoot -> stringResource(R.string.pick_hint)
                 else -> null
             }
             if (hint != null) Text(hint, Modifier.align(Alignment.TopCenter).padding(12.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 7.dp),
@@ -206,6 +212,7 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
     val view = remember { PreviewView(c).apply { scaleType = PreviewView.ScaleType.FIT_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     var camera by remember { mutableStateOf<Camera?>(null) }
     val shutter = remember { AutoShutter() }
+    val picker = remember { Picker() }
     val seen = remember { LongArray(1) }; val round = remember { IntArray(1) }
     val worker = remember { Executors.newSingleThreadExecutor() }
     val capture = remember {
@@ -214,7 +221,7 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                 .setResolutionStrategy(ResolutionStrategy(android.util.Size(4080, 3060), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build()).build()
     }
     val frame = remember { arrayOfNulls<Img>(1) }
-    LaunchedEffect(vm.mode) { shutter.reset() }
+    LaunchedEffect(vm.mode) { shutter.reset(); picker.clear(); st.picked = false }
     var gaveUp by remember { mutableStateOf<File?>(null) }
     var waiting by remember { mutableStateOf<File?>(null) }
     // A camera that never answers must not leave a dead button.
@@ -229,11 +236,13 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
             // Also after a press of the button: the same page is not taken again by itself.
             frame[0]?.let { shutter.shot(it) }
             val turned = when (capture.targetRotation) { Surface.ROTATION_90 -> 270; Surface.ROTATION_180 -> 180; Surface.ROTATION_270 -> 90; else -> 0 }
-            val live = st.quads.map { it.rotate(turned) }
+            val live = st.quads.map { it.rotate(turned) }; val chosen = st.picked
+            // One choice, one photo: the next page is found by itself again.
+            picker.clear(); st.picked = false
             val f = File(c.cacheDir, "shot").apply { mkdirs() }.let { File(it, Store.newId() + ".jpg") }
             waiting = f
             capture.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(c), object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(r: ImageCapture.OutputFileResults) { if (gaveUp == f) { f.delete(); return }; waiting = null; st.shooting = false; vm.photoTaken(f, live) }
+                override fun onImageSaved(r: ImageCapture.OutputFileResults) { if (gaveUp == f) { f.delete(); return }; waiting = null; st.shooting = false; vm.photoTaken(f, live, chosen) }
                 override fun onError(e: ImageCaptureException) { f.delete(); if (gaveUp == f) return; waiting = null; st.shooting = false; vm.say(R.string.err_photo) }
             })
         }
@@ -255,6 +264,16 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                 val main = ContextCompat.getMainExecutor(c)
                 look.setAnalyzer(worker) { shot ->
                     val img = try { small(shot) } finally { shot.close() }
+                    val pick = picker.feed(img)
+                    if (pick != null) { main.execute {
+                        // Taken or let go in the meantime.
+                        if (closed || picker.quad == null) return@execute
+                        frame[0] = img; st.quads = listOf(pick)
+                        if (!st.picked) { st.picked = true; shutter.reset() }
+                        if (!Prefs.value.autoShoot || st.shooting) { st.hold = 0f; return@execute }
+                        if (shutter.feed(pick, img, System.currentTimeMillis())) st.shoot()
+                        st.hold = shutter.progress
+                    }; return@setAnalyzer }
                     // Looking for several sheets takes longer: every third frame, and every frame while there are some.
                     val several = vm.mode == Mode.PAGE && Prefs.value.sheets
                     val now = System.currentTimeMillis()
@@ -265,7 +284,8 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                     if (many.size < 2 && several && holding) return@setAnalyzer
                     val found = many.ifEmpty { listOfNotNull(Detector.quick(img, vm.mode == Mode.BOOK)?.quad) }
                     main.execute {
-                        if (closed) return@execute
+                        if (closed || picker.quad != null) return@execute
+                        st.picked = false
                         frame[0] = img
                         val old = st.quads
                         val q = found.firstOrNull()
@@ -300,6 +320,7 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
             setOnTouchListener { v, e ->
                 if (e.action == android.view.MotionEvent.ACTION_UP) {
                     v.performClick()
+                    picker.tap(Pt((e.x / v.width).coerceIn(0f, 1f), (e.y / v.height).coerceIn(0f, 1f)))
                     camera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(meteringPointFactory.createPoint(e.x, e.y)).build())
                 }
                 true
