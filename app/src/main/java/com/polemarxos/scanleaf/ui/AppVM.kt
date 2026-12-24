@@ -112,7 +112,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     init {
         if (!app.packageName.endsWith(".test")) viewModelScope.launch(Dispatchers.IO) {
-            File(app.cacheDir, "share").deleteRecursively(); File(app.cacheDir, "tools").deleteRecursively()
+            for (d in listOf("share", "tools", "update")) File(app.cacheDir, d).deleteRecursively()
+            File(app.cacheDir, "shot").listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3600_000) it.delete() }
         }
         // Photos taken just before the app was closed.
         for (d in store.docs.value) for (p in d.pages) if (p.rev == 0) process(d.id, p.id, null, Mode.PAGE)

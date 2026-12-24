@@ -40,6 +40,7 @@ android {
             // -PdeviceTest: the shrunk release build itself runs on the emulator, with what the tests call kept in.
             if (project.hasProperty("deviceTest")) {
                 proguardFile("device-test-rules.pro")
+                testProguardFile("device-test-apk-rules.pro")
                 ndk { abiFilters += "x86_64" }
             }
         }
