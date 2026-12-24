@@ -109,7 +109,10 @@ object Ocr {
     data class Result(val text: String, val words: List<Word>)
 
     /** Reads the text of a finished page. One at a time: the engine uses several cores and a lot of memory. */
-    @Synchronized fun read(b: Bitmap, dataDir: File = Langs.dataDir, langs: String = Langs.active()): Result {
+    @Synchronized fun read(page: Bitmap, dataDir: File = Langs.dataDir, langs: String = Langs.active()): Result {
+        // Half of a two-page photo has small letters; the reader needs them about 25 points tall.
+        val grow = (2600f / maxOf(page.width, page.height)).coerceIn(1f, 2f)
+        val b = if (grow > 1.15f) Bitmap.createScaledBitmap(page, (page.width * grow).toInt(), (page.height * grow).toInt(), true) else page
         if (langs.isEmpty()) throw IOException("no language")
         val api = TessBaseAPI()
         try {

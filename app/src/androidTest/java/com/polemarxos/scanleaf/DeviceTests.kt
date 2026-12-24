@@ -119,7 +119,8 @@ class DeviceTests {
             s.onActivity { vm.home(); vm.startCamera(null); vm.mode = Mode.BOOK; vm.photoTaken(File(app.cacheDir, "book.jpg").also { Pictures.saveJpeg(Demo.bookPhoto(), it) }); vm.finishCamera() }
             until("two pages") { vm.store.get(vm.cameraDoc!!)?.pages?.let { it.size == 2 && it.all { p -> p.text != null } } == true }
             vm.store.get(vm.cameraDoc!!)!!.pages.let { (l, r) -> assertTrue(l.text!!, Texts.matches("κεραμικης", l.text!!)); assertTrue(r.text!!, Texts.matches("ζαχαρη", r.text!!)); assertFalse(l.text!!, Texts.matches("ζαχαρη", l.text!!)) }
-            snap("10c-book")
+            until("everything read") { vm.reading.isEmpty() && vm.working.isEmpty() }; Thread.sleep(2500)
+            assertEquals(vm.cameraDoc, (vm.top as? Screen.Document)?.doc); snap("10c-book")
 
             // The real camera of the emulator.
             s.onActivity { vm.home(); vm.startCamera(null) }
