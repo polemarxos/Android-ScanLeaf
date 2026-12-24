@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 object Trim {
     private const val N = 160
     private const val OUT = 0.05
-    private const val DEEP = 0.075
+    private const val DEEP = 0.14
 
     /** Changes [photo]. [bound]: side that has no table next to it but the other page (0 top, 1 right, 2 bottom, 3 left). Returns how much was painted, 0..1 of the page. */
     fun clean(photo: Img, quad: Quad, bound: Int = -1): Float {
@@ -55,9 +55,9 @@ object Trim {
             // The page throws a shadow on the table: darker is still table.
             fun table(c: Int): Boolean { val r = c shr 16 and 255; val g = c shr 8 and 255; val b = c and 255
                 return r in (lo[0] * 0.55f - 10).toInt()..hi[0] + 12 && g in (lo[1] * 0.55f - 10).toInt()..hi[1] + 12 && b in (lo[2] * 0.55f - 10).toInt()..hi[2] + 12 }
-            // In from the outline's outside until the table ends for good.
+            // In from the outside until the paper begins. Print close to the edge is as dark as the table: the first bit of paper counts.
             var i = 0; var end = -1; var other = 0
-            while (i < count) { if (rows[k][i] == 0 || table(rows[k][i])) { other = 0 } else if (++other == 4) { end = i - 3; break }; i++ }
+            while (i < count) { if (rows[k][i] == 0 || table(rows[k][i])) { other = 0 } else if (++other == 2) { end = i - 1; break }; i++ }
             if (end < 0 || end > ((OUT + DEEP) / step).toInt()) continue
             // Only next to light paper: at a picture that runs to the edge nobody can tell table from print.
             val inside = (end + 2..min(count - 1, end + 9)).map { rows[k][it] }.sortedBy { Img.luma(it) }
@@ -67,11 +67,11 @@ object Trim {
         }
         if (far.count { it >= 0 } < N * 0.3f) return null
         // The edge of paper is an even line: places that disagree with their neighbours take theirs, gaps are bridged only when short.
-        val even = IntArray(N) { k -> val l = (max(0, k - 4)..min(N - 1, k + 4)).map { far[it] }.filter { it >= 0 }.sorted(); if (l.size < 4) -1 else l[l.size / 2] }
+        val even = IntArray(N) { k -> val l = (max(0, k - 4)..min(N - 1, k + 4)).map { far[it] }.filter { it >= 0 }.sorted(); if (l.size < 4) -1 else l[l.size * 2 / 5] }
         val depth = FloatArray(N) { k -> if (even[k] < 0) -9f else {
-            val own = if (far[k] >= 0 && abs(far[k] - even[k]) <= 3) max(far[k], even[k]) else even[k]
+            val own = if (far[k] >= 0 && abs(far[k] - even[k]) <= 3) far[k] else even[k]
             // A hair more: the rim of the paper is half shadow.
-            (-OUT + (own + 1.2) * step).toFloat()
+            (-OUT + (own + 0.8) * step).toFloat()
         } }
         val color = IntArray(N) { k ->
             val i = even[k]; if (i < 0) 0 else {
@@ -79,6 +79,11 @@ object Trim {
                 l.sortBy { Img.luma(it) }; l[l.size * 3 / 4]
             }
         }
+        // The edge of paper has no holes: between two sure places it runs straight on, and a little past the last one.
+        val sure = (0 until N).filter { even[it] >= 0 }
+        for ((a, b) in sure.zipWithNext()) if (b - a in 2..N / 5) for (k in a + 1 until b) { val t = (k - a) / (b - a).toFloat(); depth[k] = depth[a] * (1 - t) + depth[b] * t; color[k] = color[if (t < 0.5f) a else b] }
+        if (sure[0] <= N / 16) for (k in 0 until sure[0]) { depth[k] = depth[sure[0]]; color[k] = color[sure[0]] }
+        if (sure.last() >= N - 1 - N / 16) for (k in sure.last() + 1 until N) { depth[k] = depth[sure.last()]; color[k] = color[sure.last()] }
         return depth to color
     }
 

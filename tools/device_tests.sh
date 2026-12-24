@@ -3,6 +3,14 @@
 set -e
 ./gradlew --no-daemon -PdeviceTest assembleRelease assembleReleaseAndroidTest
 mkdir -p device-out
+# Now and then an emulator starts without its memory setting and gives apps 16 MB, far less than any phone.
+heap=$(adb shell getprop dalvik.vm.heapsize | tr -d '\r'); limit=$(adb shell getprop dalvik.vm.heapgrowthlimit | tr -d '\r'); echo "app memory: ${heap:-not set} / ${limit:-not set}"
+case "$heap" in ""|?m|??m)
+  adb root && adb wait-for-device
+  adb shell "setprop dalvik.vm.heapsize 512m; setprop dalvik.vm.heapgrowthlimit 256m; stop; start"; sleep 5
+  for i in $(seq 60); do [ "$(adb shell getprop init.svc.bootanim | tr -d '\r')" = stopped ] && adb shell pm path android >/dev/null 2>&1 && break; sleep 2; done; sleep 10
+  echo "app memory now: $(adb shell getprop dalvik.vm.heapsize)";;
+esac
 adb install -r app/build/outputs/apk/release/app-release.apk
 adb install -r app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
 adb logcat -c
