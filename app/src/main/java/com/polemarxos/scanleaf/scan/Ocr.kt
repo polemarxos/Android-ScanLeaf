@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import com.googlecode.tesseract.android.TessBaseAPI
 import com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel
 import com.polemarxos.scanleaf.core.GreekFix
+import com.polemarxos.scanleaf.core.Texts
 import com.polemarxos.scanleaf.core.Word
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,7 +112,7 @@ object Ocr {
     /** Reads the text of a finished page. One at a time: the engine uses several cores and a lot of memory. */
     @Synchronized fun read(page: Bitmap, dataDir: File = Langs.dataDir, langs: String = Langs.active()): Result {
         // Half of a two-page photo has small letters; the reader needs them about 25 points tall.
-        val grow = (2600f / maxOf(page.width, page.height)).coerceIn(1f, 2f)
+        val grow = (1900f / maxOf(page.width, page.height)).coerceIn(1f, 2f)
         val b = if (grow > 1.15f) Bitmap.createScaledBitmap(page, (page.width * grow).toInt(), (page.height * grow).toInt(), true) else page
         if (langs.isEmpty()) throw IOException("no language")
         val api = TessBaseAPI()
@@ -128,7 +129,7 @@ object Ocr {
             it.begin()
             do {
                 val t = it.getUTF8Text(word)?.trim().orEmpty()
-                if (t.isEmpty() || it.confidence(word) < 25f) continue
+                if (!Texts.isWord(t, it.confidence(word))) continue
                 breaks += if (it.isAtBeginningOf(PageIteratorLevel.RIL_PARA)) 2 else if (it.isAtBeginningOf(PageIteratorLevel.RIL_TEXTLINE)) 1 else 0
                 raw += t; boxes += it.getBoundingRect(word)
             } while (it.next(word))

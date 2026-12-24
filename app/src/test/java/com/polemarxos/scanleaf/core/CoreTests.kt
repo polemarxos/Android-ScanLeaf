@@ -212,6 +212,8 @@ class CoreTests {
     }
 
     @Test fun texts() {
+        assertTrue(Texts.isWord("κεραμικής", 17f) && Texts.isWord("έως", 0f) && Texts.isWord("7", 90f))
+        assertFalse(Texts.isWord("—", 21f) || Texts.isWord("|", 5f) || Texts.isWord("", 95f))
         assertTrue(Texts.matches("αθηνα λογαριασμός", "Λογαριασμοί", "λογαριασμος ρεύματος ΑΘΉΝΑ"))
         assertFalse(Texts.matches("πατρα", "Αθήνα"))
         assertEquals(listOf(1..3, 5..5, 8..10), Texts.ranges("1-3, 5; 8-", 10))

@@ -6,6 +6,12 @@ import java.util.Locale
 object Texts {
     private val MARKS = Regex("\\p{Mn}+")
 
+    /**
+     * Whether something the reader found is kept. Its confidence says little: right words can get 0 to 20.
+     * So words always stay; only specks that were taken for a sign or a single letter go.
+     */
+    fun isWord(t: String, confidence: Float): Boolean = t.isNotEmpty() && (confidence >= 25f || t.count { it.isLetterOrDigit() } >= 2)
+
     /** Same letters with or without accents and capitals: "Αθήνα" is found by "αθηνα". */
     fun fold(s: String): String =
         MARKS.replace(Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFD), "").replace('ς', 'σ')

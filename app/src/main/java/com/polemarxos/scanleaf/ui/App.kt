@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -36,7 +37,9 @@ fun App(vm: AppVM, host: Host) {
         val holder = rememberSaveableStateHolder()
         val s = vm.top
         Box(Modifier.fillMaxSize()) {
-            holder.SaveableStateProvider("${vm.stack.lastIndex}/${s::class.simpleName}/${s.docId()}") {
+            val name = "${vm.stack.lastIndex}/${s::class.simpleName}/${s.docId()}"
+            // Every screen starts fresh: otherwise the next one takes over the parts of the last, also half-way through a movement.
+            key(name) { holder.SaveableStateProvider(name) {
                 when (s) {
                     Screen.Home -> HomeScreen(vm, host)
                     Screen.Camera -> CameraScreen(vm, host)
@@ -51,7 +54,7 @@ fun App(vm: AppVM, host: Host) {
                     Screen.Settings -> SettingsScreen(vm, host)
                     Screen.Languages -> LanguagesScreen(vm)
                 }
-            }
+            } }
             SnackbarHost(bar, Modifier.align(Alignment.BottomCenter).navPad().padding(bottom = 72.dp))
         }
         vm.progress?.let { ProgressDialog(it) }
