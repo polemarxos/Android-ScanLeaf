@@ -119,7 +119,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             File(app.cacheDir, "shot").listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3600_000) it.delete() }
         }
         // Photos taken just before the app was closed.
-        for (d in store.docs.value) for (p in d.pages) if (p.rev == 0) process(d.id, p.id, emptyList(), Mode.PAGE)
+        for (d in store.docs.value) for (p in d.pages) if (p.rev == 0) process(d.id, p.id, Mode.PAGE)
     }
 
     private fun fail(e: Throwable) {
@@ -178,9 +178,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 drawing.withLock { withContext(Dispatchers.Default) {
-                    val p = store.get(doc)?.page(id) ?: return@withContext
+                    val old = store.result(doc, store.get(doc)?.page(id) ?: return@withContext)
                     first()
-                    val done = Pictures.render(store, doc, p); val old = store.result(doc, p)
+                    val done = Pictures.render(store, doc, store.get(doc)?.page(id) ?: return@withContext)
                     store.editPage(doc, id) { it.copy(w = done.w, h = done.h, rev = done.rev, text = null, words = emptyList()) }
                     old.delete()
                 } }
@@ -189,6 +189,19 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
     private class Told(val text: Int) : Exception()
+
+    /** Looks for the page in its photo once more: for pages that came out with table around them. */
+    fun findAgain(doc: String, ids: List<String>) = ids.forEach { id ->
+        redraw(doc, id) {
+            val p = store.get(doc)!!.page(id)!!; val img = Pictures.decode(store.photo(doc, id), Pictures.PHOTO_SIDE).toImg()
+            val q = if (p.bound < 0) Detector.exact(img)?.quad?.let { Snug.page(img, it, -1) } else Detector.exact(img, true)?.quad?.let { whole ->
+                // The half of the book that this page was.
+                val two = Book.split(img, whole); listOf(two.first to two.bound[0], two.second to two.bound[1]).firstOrNull { it.second == p.bound }?.let { Snug.page(img, it.first, it.second) }
+            }
+            if (q == null) throw Told(R.string.find_none)
+            store.editPage(doc, id) { it.copy(quad = q) }
+        }
+    }
 
     private fun secondPhoto(doc: String, id: String, f: File) = redraw(doc, id) {
         try {
@@ -205,17 +218,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         } finally { f.delete() }
     }
 
-    /** [chosen]: [live] holds the one shape the user tapped. */
-    fun photoTaken(f: File, live: List<Quad> = emptyList(), chosen: Boolean = false) {
+    /** [chosen]: the shape the user tapped; without one the page is found in the photo. */
+    fun photoTaken(f: File, chosen: Quad? = null) {
         glareFor?.let { (doc, id) -> glareFor = null; if (top == Screen.Camera) stack.removeAt(stack.lastIndex); secondPhoto(doc, id, f); return }
-        take(f, live, chosen)
-    }
-
-    private fun take(f: File, live: List<Quad>, chosen: Boolean) {
         if (mode == Mode.CARD) {
             viewModelScope.launch {
-                val q = withContext(Dispatchers.Default) { runCatching { val img = Pictures.decode(f, 1600).toImg(); if (chosen && live.isNotEmpty()) Detector.chosen(img, live[0]) else Detector.exact(img)?.quad }.getOrNull() }
-                card += CardSide(f, q ?: live.firstOrNull() ?: Quad(com.polemarxos.scanleaf.core.Pt(.1f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .7f), com.polemarxos.scanleaf.core.Pt(.1f, .7f)))
+                val q = withContext(Dispatchers.Default) { runCatching { val img = Pictures.decode(f, 1600).toImg(); if (chosen != null) Detector.chosen(img, chosen) else Detector.exact(img)?.quad }.getOrNull() }
+                card += CardSide(f, q ?: Quad(com.polemarxos.scanleaf.core.Pt(.1f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .3f), com.polemarxos.scanleaf.core.Pt(.9f, .7f), com.polemarxos.scanleaf.core.Pt(.1f, .7f)))
                 if (card.size == 2) openCardCrop()
             }
             return
@@ -223,7 +232,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val doc = cameraDoc?.takeIf { store.get(it) != null } ?: newDoc().id.also { cameraDoc = it }
         val id = add(doc) { f.copyTo(it, true); f.delete() } ?: return
         taken++
-        process(doc, id, live, mode, chosen, camera = true)
+        process(doc, id, mode, chosen, camera = true)
     }
 
     fun openCardCrop() { if (card.isNotEmpty() && top == Screen.Camera) { stack.removeAt(stack.lastIndex); stack.add(Screen.CardCrop) } }
@@ -245,7 +254,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { fail(e); null }
     }
 
-    private fun process(doc: String, id: String, live: List<Quad>, mode: Mode, chosen: Boolean = false, camera: Boolean = false) {
+    private fun process(doc: String, id: String, mode: Mode, chosen: Quad? = null, camera: Boolean = false) {
         working += id
         viewModelScope.launch {
             try {
@@ -255,12 +264,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         val b = Pictures.decode(f, Pictures.PHOTO_SIDE)
                         Pictures.saveJpeg(b, f, 90)
                         val img = b.toImg()
-                        var found = if (chosen && live.isNotEmpty()) listOf(Detector.chosen(img, live[0])) else if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img, mode == Mode.BOOK)?.quad)
-                        // The photo shows another shape than the calm live outline that the user saw: that one is taken, when it is in the photo.
-                        val seen = live.singleOrNull()
-                        if (!chosen && seen != null && found.size < 2 && found.firstOrNull()?.let { it.distance(seen) > 0.09f } == true) Detector.follow(img.shrinkTo(1100), seen)?.let { found = listOf(Detector.chosen(img, it)) }
-                        // What the live picture showed counts when the photo itself shows less.
-                        val quads = if (found.isEmpty() || (!chosen && mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
+                        val quads = (if (chosen != null) listOf(Detector.chosen(img, chosen)) else if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img, mode == Mode.BOOK)?.quad)).ifEmpty { listOf(Quad.FULL) }
                         if (Prefs.value.glare && camera) {
                             val clean = Img(img.w, img.h, img.px.copyOf())
                             if (Shine.clean(clean, quads) > 0f) { f.copyTo(store.before(doc, id), true); Pictures.saveJpeg(clean.toBitmap(), f, 93); clean.px.copyInto(img.px) }
@@ -315,7 +319,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             val doc = into?.takeIf { store.get(it) != null } ?: newDoc().id
             val ids = withContext(Dispatchers.IO) { uris.mapNotNull { u -> add(doc) { f -> Pdfs.fetch(getApplication(), u, f) } } }
             if (ids.isEmpty()) { store.get(doc)?.takeIf { it.pages.isEmpty() }?.let { store.delete(it.id) }; return@work }
-            ids.forEach { process(doc, it, emptyList(), Mode.PAGE) }
+            ids.forEach { process(doc, it, Mode.PAGE) }
             if (top == Screen.Camera) { cameraDoc = doc; taken += ids.size; finishCamera() } else if ((top as? Screen.Document)?.doc != doc) open(Screen.Document(doc))
         }
     }

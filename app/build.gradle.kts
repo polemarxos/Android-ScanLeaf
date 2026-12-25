@@ -79,7 +79,6 @@ android {
             System.getenv("SAMPLES_DIR")?.let { dir -> it.systemProperty("samplesDir", dir) }
             System.getenv("FLAT_DIR")?.let { dir -> it.systemProperty("flatDir", dir) }
             System.getenv("PICK_DIR")?.let { dir -> it.systemProperty("pickDir", dir) }
-            System.getenv("LIVE_DIR")?.let { dir -> it.systemProperty("liveDir", dir) }
             System.getenv("TRIM_DIR")?.let { dir -> it.systemProperty("trimDir", dir) }
             System.getenv("CHAIN_DIR")?.let { dir -> it.systemProperty("chainDir", dir) }
             System.getenv("GLARE_DIR")?.let { dir -> it.systemProperty("glareDir", dir) }

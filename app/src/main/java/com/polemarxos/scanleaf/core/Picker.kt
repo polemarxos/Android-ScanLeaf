@@ -10,6 +10,9 @@ class Picker {
     @Volatile var quad: Quad? = null
         private set
 
+    /** Nothing was tapped: no need to look at the live picture. */
+    val idle get() = tapped == null && quad == null
+
     fun tap(p: Pt) { tapped = p }
     fun clear() { tapped = null; last = null; quad = null; tried.clear() }
 

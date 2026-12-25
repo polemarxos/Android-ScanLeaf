@@ -78,7 +78,7 @@ class DeviceTests {
 
     /** From photo to searchable PDF through the app itself, then every main screen. */
     @Test fun wholeApp() {
-        Prefs.update { it.copy(autoShoot = false, autoUpdate = false) }
+        Prefs.update { it.copy(autoUpdate = false) }
         ActivityScenario.launch(MainActivity::class.java).use { s ->
             lateinit var vm: AppVM
             s.onActivity { vm = ViewModelProvider(it)[AppVM::class.java]; vm.store.docs.value.forEach { d -> vm.store.delete(d.id) } }
@@ -143,12 +143,6 @@ class DeviceTests {
             assertNotNull("shutter", button); button.click()
             until("photo") { vm.taken == 1 }; until("photo page") { vm.store.docs.value.size == before + 1 && vm.store.docs.value.all { d2 -> d2.pages.all { it.rev > 0 } } }
             snap("12-camera-after"); s.onActivity { vm.finishCamera() }; snap("13-photo")
-            // By itself: the scene of the newer emulator has a steady window that looks like a page.
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                Prefs.update { it.copy(autoShoot = true) }
-                s.onActivity { vm.home(); vm.startCamera(null) }; until("automatic photo", 90_000) { vm.taken > 0 }
-                Thread.sleep(6000); assertEquals("the same page is taken once", 1, vm.taken); s.onActivity { vm.finishCamera() }
-            }
             s.onActivity { vm.home(); vm.open(Screen.Settings) }; snap("14-settings")
             s.recreate(); snap("15-after-recreate")
         }

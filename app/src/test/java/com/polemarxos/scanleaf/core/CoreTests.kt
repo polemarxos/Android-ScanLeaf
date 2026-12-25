@@ -208,21 +208,6 @@ class CoreTests {
         assertTrue(s[s.w / 2, s.h * 2 / 3] != -1 && s[s.w / 2, s.h / 2] == -1)
     }
 
-    @Test fun autoShutterOncePerPage() {
-        val a = photo(tilted, 0x503828, 0xF0EEE8).shrinkTo(120)
-        val b = Img(a.w, a.h, IntArray(a.w * a.h) { if (it % a.w > a.w / 2) a.px[it] else Img.rgb(30, 30, 30) })
-        val s = AutoShutter(900)
-        var shots = 0
-        for (t in 0..4000 step 100) if (s.feed(tilted, a, t.toLong())) shots++
-        assertEquals(1, shots)
-        for (t in 4100..8000 step 100) if (s.feed(tilted, b, t.toLong())) shots++
-        assertEquals(2, shots)
-        // A shaking hand never triggers it.
-        s.reset()
-        for (t in 0..4000 step 100) if (s.feed(tilted.map { Pt(it.x + (t / 100 % 3) * 0.04f, it.y) }, a, t.toLong())) shots++
-        assertEquals(2, shots)
-    }
-
     @Test fun rotation() {
         val i = Img(3, 2, intArrayOf(1, 2, 3, 4, 5, 6))
         assertArrayEquals(intArrayOf(4, 1, 5, 2, 6, 3), i.rotate(90).px)
@@ -331,16 +316,21 @@ class CoreTests {
         }
     }
 
-    /** One bad picture among good ones does not move the live outline; a new page is taken after a few pictures. */
-    @Test fun liveOutlineIsCalm() {
-        val q = Quad(Pt(0.2f, 0.2f), Pt(0.8f, 0.2f), Pt(0.8f, 0.8f), Pt(0.2f, 0.8f)); val bad = Quad(Pt(0.2f, 0.2f), Pt(0.8f, 0.2f), Pt(0.8f, 0.5f), Pt(0.2f, 0.5f))
-        val empty = Img(240, 320).also { it.px.fill(-0x777778) }
-        val s = Steady(); assertTrue(s.feed(empty, emptyList()).isEmpty())
-        repeat(6) { s.feed(empty, listOf(q)) }
-        for (f in listOf(listOf(bad), emptyList(), listOf(q), listOf(bad), listOf(q))) assertTrue(s.feed(empty, f).single().distance(q) < 0.01f)
-        var n = 0; while (s.feed(empty, listOf(bad)).single().distance(bad) > 0.01f) { n++; assertTrue(n < 8) }
-        // Nothing there any more.
-        n = 0; while (s.feed(empty, emptyList()).isNotEmpty()) { n++; assertTrue(n < 12) }
+    /** A dark comic page on a crumpled blanket that ends over a floor: folds and the floor make longer lines than the page, still the page alone is found. */
+    @Test fun pageOnCrumpledBlanket() {
+        val w = 900; val h = 1200; val rnd = Random(4); val img = Img(w, h)
+        val folds = List(7) { floatArrayOf(rnd.nextFloat() * w, rnd.nextFloat() * h, rnd.nextFloat() * 3.14f, 14f + rnd.nextFloat() * 26) }
+        for (y in 0 until h) for (x in 0 until w) {
+            var l = 1f; for (f in folds) { val d = ((x - f[0]) * kotlin.math.cos(f[2]) + (y - f[1]) * kotlin.math.sin(f[2])) / f[3]; l -= 0.5f * d * kotlin.math.exp(0.5f - d * d / 2) }
+            val n = rnd.nextInt(-9, 10); l = l.coerceIn(0.3f, 1.35f)
+            val blanket = y < 960 + x / 12
+            img.px[y * w + x] = if (blanket) Img.rgb((190 * l + n).toInt().coerceIn(0, 255), (138 * l + n).toInt().coerceIn(0, 255), (98 * l + n).toInt().coerceIn(0, 255)) else Img.rgb(222 + n, 208 + n, 186 + n)
+        }
+        val q = Quad(Pt(.2f, .3f), Pt(.8f, .32f), Pt(.83f, .68f), Pt(.17f, .66f)); val m = Homography.toQuad(q.scale(w.toFloat(), h.toFloat()))
+        for (y in 0 until h) for (x in 0 until w) { val p = m.inverse(Pt(x.toFloat(), y.toFloat())); if (p.x !in 0f..1f || p.y !in 0f..1f) continue
+            val c = (p.x * 5).toInt().coerceAtMost(4); val r = (p.y * 3).toInt().coerceAtMost(2); val u = p.x * 5 - c; val v = p.y * 3 - r
+            img.px[y * w + x] = if (u < .06f || u > .94f || v < .05f || v > .95f) Img.rgb(16, 15, 18) else Img.rgb(30 + (c * 37 + r * 11) % 90, 50 + (c * 23 + r * 41) % 110, 60 + (c * 53 + r * 29) % 100) }
+        val f = Detector.exact(img)!!; assertTrue("${f.quad}", f.quad.distance(q) < 0.02f)
     }
 
     /** A black page full of pictures keeps its light in the clean look; a sheet of text still becomes white. */

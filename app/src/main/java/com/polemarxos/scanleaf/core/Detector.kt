@@ -28,7 +28,7 @@ object Detector {
     /** For a taken photo: quick search, then each side is moved onto the real edge. */
     fun exact(img: Img, book: Boolean = false): Found? {
         val mid = img.shrinkTo(1100)
-        val f = onPaper(mid.shrinkTo(400), search(mid.shrinkTo(SMALL), book)) ?: return null
+        val f = onPaper(mid.shrinkTo(400), search(mid.shrinkTo(SMALL), book, deep = true)) ?: return null
         return f.copy(quad = refine(mid, f.quad))
     }
 
@@ -403,7 +403,7 @@ object Detector {
 
     private class Line(val nx: Float, val ny: Float, val rho: Float, val angle: Float, val votes: Float, val frame: Boolean)
 
-    private fun lines(e: Edges): List<Line> {
+    private fun lines(e: Edges, most: Int): List<Line> {
         val w = e.w; val h = e.h
         val diag = sqrt((w * w + h * h).toFloat())
         val bins = (diag * 2 / 1.5f).toInt() + 3
@@ -428,9 +428,9 @@ object Detector {
                 acc[k * bins + r0 + 1] += v * f
             }
         }
-        val need = min(w, h) * 0.07f
+        val need = min(w, h) * (if (most > 22) 0.045f else 0.07f)
         val out = ArrayList<Line>()
-        while (out.size < 22) {
+        while (out.size < most) {
             var best = need; var bi = -1
             for (i in acc.indices) if (acc[i] > best) { best = acc[i]; bi = i }
             if (bi < 0) break
@@ -483,22 +483,147 @@ object Detector {
         return sum / n
     }
 
-    private fun search(img: Img, book: Boolean = false): Found? {
+    private class Shape(val quad: Quad, val score: Float, val mean: Float, val outer: Float)
+
+    /** [deep]: weaker lines count too, and the colours decide when the table is not calm. For photos, too slow for the live picture. */
+    private fun search(img: Img, book: Boolean = false, deep: Boolean = false): Found? {
         val e = edges(img, 3)
-        var best: Found? = null
-        var bestScore = MIN_SCORE
-        each(e) { quad, mean, low, bright, outer, area ->
+        val all = ArrayList<Shape>()
+        each(e, most = if (deep) 40 else 22) { quad, mean, low, bright, outer, area ->
             val score = (0.50f * mean + 0.25f * low + 0.08f * bright + 0.75f * outer) * (0.70f + 0.30f * min(1f, sqrt(area / 0.6f)))
-            if (score > bestScore && (!book || Homography.toQuad(quad).inverse(Pt(e.w / 2f, e.h / 2f)).let { it.x in 0.22f..0.78f && it.y in 0.22f..0.78f })) { bestScore = score; best = Found(quad, score) }
+            if (!book || deep || Homography.toQuad(quad).inverse(Pt(e.w / 2f, e.h / 2f)).let { it.x in 0.22f..0.78f && it.y in 0.22f..0.78f }) all += Shape(quad, score, mean, outer)
         }
-        val f = best ?: return null
+        var f = all.maxByOrNull { it.score }?.takeIf { it.score > MIN_SCORE } ?: return null
+        // On a calm table the first edge all around is the page. Folds of a blanket, a floor or legs make edges as well: there the page is what looks different from everything around it.
+        if (deep && f.outer <= 0.85f) {
+            val c = Colours(img); val best = all.sortedByDescending { it.score }.take(900); var other = best.maxByOrNull { c.fits(it) }!!
+            // Of a book one page alone may differ most from the cloth. With the facing page it is twice as large, and that one is no cloth either.
+            if (book) { val one = other; best.firstOrNull { b -> b.quad.area() / one.quad.area() in 1.7f..2.4f && b.mean > 0.75f * one.mean && inside(one.quad, b.quad) && c.rest(one.quad, b.quad) > 0.4f }?.let { other = it } }
+            // White paper on a light table: the pictures alone differ more than the page does. They lie inside of it, and its edge comes first.
+            fun open(q: Quad) = (0..3).none { i -> val a = q.points[i]; val b = q.points[(i + 1) % 4]; max(a.x, b.x) < 1 || max(a.y, b.y) < 1 || min(a.x, b.x) > e.w - 2 || min(a.y, b.y) > e.h - 2 }
+            val frame = open(f.quad) && f.outer > 0.4f && f.outer > other.outer + 0.3f && inside(other.quad, f.quad)
+            // Both say nearly the same: then the edges know better exactly where.
+            val same = f.outer > 0.45f && Quad.sorted(f.quad.points).distance(Quad.sorted(other.quad.points)) < 0.09f * max(e.w, e.h)
+            if (!frame && !same) f = Shape(c.trimmed(other.quad), other.score, other.mean, other.outer)
+        }
         val clip = f.quad.map { Pt((it.x / (e.w - 1)).coerceIn(0f, 1f), (it.y / (e.h - 1)).coerceIn(0f, 1f)) }
         return Found(Quad.sorted(clip.points), f.score)
     }
 
+    /** How different the colours in a shape are from those outside. Tints are compared as a part of the light, so that the shadow in a fold stays the same cloth. */
+    private class Colours(img: Img) {
+        private val w = img.w; private val h = img.h
+        private val code = IntArray(w * h)
+        private val all = FloatArray(BINS)
+        init {
+            val c = List(3) { k -> smooth(FloatArray(w * h) { (img.px[it] shr (16 - 8 * k) and 255).toFloat() }, w, h, 2) }
+            fun step(v: Float) = ((v / 0.11f).roundToInt() + 3).coerceIn(0, TINTS - 1)
+            for (i in code.indices) {
+                val r = c[0][i]; val g = c[1][i]; val b = c[2][i]; val l = 0.3f * r + 0.59f * g + 0.11f * b
+                code[i] = ((l / 256 * LIGHTS).toInt().coerceIn(0, LIGHTS - 1) * TINTS + step((r - g) / (l + 30))) * TINTS + step((0.5f * (r + g) - b) / (l + 30))
+                all[code[i]]++
+            }
+        }
+
+        /** Weights fitted on 800 photos with a known page (tools/make_*.py). */
+        fun fits(s: Shape): Float {
+            val m = Homography.toQuad(s.quad)
+            val inner = FloatArray(BINS); for (a in 0 until 28) for (b in 0 until 28) count(m, 0.03 + 0.94 * a / 27, 0.03 + 0.94 * b / 27, inner)
+            val part = s.quad.area() / (w.toFloat() * h)
+            val outer = FloatArray(BINS) { max(0f, all[it] - inner[it] / 784f * part * w * h) }
+            val whole = differ(inner, outer)
+            // The same close to each side: the weakest one counts. A side on the border of the photo tells nothing.
+            var least = 1f; var border = 0
+            for (side in 0..3) {
+                val u = FloatArray(BINS); val v = FloatArray(BINS); var seen = 0
+                for (d in STRIP) for (k in 0 until 24) {
+                    val t = 0.03 + 0.94 * k / 23
+                    fun put(d: Double, o: FloatArray) = when (side) { 0 -> count(m, t, d, o); 1 -> count(m, 1 - d, t, o); 2 -> count(m, t, 1 - d, o); else -> count(m, d, t, o) }
+                    put(d, u); if (put(-d, v)) seen++
+                }
+                if (seen < 36) { border++; least = min(least, 0.5f) } else least = min(least, differ(u, v))
+            }
+            return 4.9f * s.mean + 10.87f * whole + 15.14f * min(whole, 0.3f) - 18.73f * min(whole, 0.12f) + 1.21f * least - 0.35f * border + 4.21f * whole * kotlin.math.ln(max(part, 0.01f))
+        }
+
+        /** How much the part of [whole] outside of [one] differs from what lies around it. */
+        fun rest(one: Quad, whole: Quad): Float {
+            val m = Homography.toQuad(whole); val a = FloatArray(BINS); val b = FloatArray(BINS)
+            for (i in 0 until 40) for (k in 0 until 40) { val u = 0.03 + 0.94 * i / 39; val v = 0.03 + 0.94 * k / 39; if (!inside(m.map(u, v), one)) count(m, u, v, a) }
+            for (d in STRIP) for (k in 0 until 40) { val t = k / 39.0; count(m, t, -d, b); count(m, t, 1 + d, b); count(m, -d, t, b); count(m, 1 + d, t, b) }
+            return if (a.sum() < 200 || b.sum() < 100) 0f else differ(a, b)
+        }
+
+        /** Cloth that is still inside at one side is cut off: a side moves to where the colours of the outside end. */
+        fun trimmed(quad: Quad): Quad {
+            var q = quad
+            repeat(3) { q = cut(q) ?: return q }
+            return q
+        }
+
+        private fun cut(q: Quad): Quad? {
+            val m = Homography.toQuad(q)
+            val inner = FloatArray(BINS); for (a in 0 until 40) for (b in 0 until 40) count(m, 0.01 + 0.98 * a / 39, 0.01 + 0.98 * b / 39, inner)
+            val part = q.area() / (w.toFloat() * h)
+            val outer = FloatArray(BINS) { max(0f, all[it] - inner[it] / 1600f * part * w * h) }
+            if (outer.sum() < 0.05f * w * h || differ(inner, outer) < 0.25f) return null
+            val a = soft(inner); val sa = a.sum()
+            val n = 40; val near = -0.06; val step = 0.01; val deep = 41
+            val moved = Array(4) { side ->
+                fun at(t: Double, z: Double) = when (side) { 0 -> m.map(t, z); 1 -> m.map(1 - z, t); 2 -> m.map(t, 1 - z); else -> m.map(z, t) }
+                // The cloth right next to this side.
+                val next = FloatArray(BINS); var seen = 0
+                for (d in 2..12) for (k in 0 until n) { val p = at(0.03 + 0.94 * k / (n - 1), -0.01 * d); val x = p.x.roundToInt(); val y = p.y.roundToInt(); if (x in 0 until w && y in 0 until h) { next[code[y * w + x]]++; seen++ } }
+                // At the border of the photo nothing lies next to it: then what is around the page elsewhere.
+                val b = soft(if (seen < 5 * n) outer else next); val sb = b.sum()
+                // Above 0: more often on the page than next to it.
+                val odds = FloatArray(BINS) { kotlin.math.ln((a[it] / sa + 2e-3f) / (b[it] / sb + 2e-3f)).coerceIn(-2f, 2f) }
+                // sums[k][d]: all that would be cut off along line k up to depth d.
+                val sums = Array(n) { k -> val t = 0.03 + 0.94 * k / (n - 1); val o = FloatArray(deep + 1)
+                    for (d in 0 until deep) { val z = near + step * d
+                        val p = at(t, z); val x = p.x.roundToInt(); val y = p.y.roundToInt()
+                        o[d + 1] = o[d] + (if (x in 0 until w && y in 0 until h) odds[code[y * w + x]] else 0f) }
+                    o }
+                fun loss(i: Int, j: Int): Float { var s = 0f; for (k in 0 until n) s += sums[k][((i * (n - 1 - k) + j * k).toFloat() / (n - 1)).roundToInt()]; return s }
+                val stay = loss(6, 6); var best = stay; var bi = 6; var bj = 6
+                for (i in 0..deep) for (j in 0..deep) { val l = loss(i, j); if (l < best) { best = l; bi = i; bj = j } }
+                // Clearly more table than page, all along the strip that goes.
+                if (stay - best < GAIN * n) return@Array null
+                // What goes must be the same cloth as next to it, not a margin or a black frame of the page.
+                val strip = FloatArray(BINS)
+                for (k in 0 until n) { val to = ((bi * (n - 1 - k) + bj * k).toFloat() / (n - 1)).roundToInt(); for (d in 6 until to) { val p = at(0.03 + 0.94 * k / (n - 1), near + step * d); val x = p.x.roundToInt(); val y = p.y.roundToInt(); if (x in 0 until w && y in 0 until h) strip[code[y * w + x]]++ } }
+                if (strip.sum() > n / 2 && differ(strip, if (seen < 5 * n) outer else next) > SAME) null else floatArrayOf((near + step * bi).toFloat(), (near + step * bj).toFloat())
+            }
+            if (moved.all { it == null }) return null
+            val lines = List(4) { side -> val z = moved[side] ?: floatArrayOf(0f, 0f)
+                val (u, v) = when (side) { 0 -> m.map(0.03, z[0].toDouble()) to m.map(0.97, z[1].toDouble()); 1 -> m.map(1.0 - z[0], 0.03) to m.map(1.0 - z[1], 0.97); 2 -> m.map(0.03, 1.0 - z[0]) to m.map(0.97, 1.0 - z[1]); else -> m.map(z[0].toDouble(), 0.03) to m.map(z[1].toDouble(), 0.97) }
+                floatArrayOf(u.x, u.y, v.x - u.x, v.y - u.y) }
+            val out = List(4) { i -> val s = lines[(i + 3) % 4]; val t = lines[i]; val d = s[2] * t[3] - s[3] * t[2]; if (abs(d) < 1e-3f) return null
+                val k = ((t[0] - s[0]) * t[3] - (t[1] - s[1]) * t[2]) / d; Pt(s[0] + s[2] * k, s[1] + s[3] * k) }
+            val r = Quad(out[0], out[1], out[2], out[3])
+            return if (r.isConvex() && r.area() > 0.4f * q.area()) r else null
+        }
+
+        private fun count(m: Homography, u: Double, v: Double, o: FloatArray): Boolean {
+            val p = m.map(u, v); val x = p.x.roundToInt(); val y = p.y.roundToInt()
+            if (x !in 0 until w || y !in 0 until h) return false
+            o[code[y * w + x]]++; return true
+        }
+
+        /** 0 = the same colours, 1 = none in common. */
+        private fun differ(a: FloatArray, b: FloatArray): Float {
+            val p = soft(a); val q = soft(b); val sp = max(1e-3f, p.sum()); val sq = max(1e-3f, q.sum()); var s = 0f
+            for (i in p.indices) { val x = p[i] / sp; val y = q[i] / sq; val z = (x + y) / 2; if (x > 0) s += x * kotlin.math.ln(x / z); if (y > 0) s += y * kotlin.math.ln(y / z) }
+            return s / 2 / kotlin.math.ln(2f)
+        }
+        private fun soft(a: FloatArray): FloatArray { val n = TINTS * TINTS; return FloatArray(BINS) { a[it] + 0.5f * ((if (it >= n) a[it - n] else 0f) + (if (it < BINS - n) a[it + n] else 0f)) } }
+
+        private companion object { const val GAIN = 1.5f; const val SAME = 0.35f; const val LIGHTS = 6; const val TINTS = 7; const val BINS = LIGHTS * TINTS * TINTS; val STRIP = doubleArrayOf(0.02, 0.035, 0.05, 0.065, 0.08) }
+    }
+
     /** Every four-sided shape the lines make: support of its sides (mean, weakest), brightness step, how much is outermost, part of the picture. */
-    private fun each(e: Edges, least: Float = 0.07f, use: (Quad, Float, Float, Float, Float, Float) -> Unit) {
-        val ls = lines(e)
+    private fun each(e: Edges, least: Float = 0.07f, most: Int = 22, use: (Quad, Float, Float, Float, Float, Float) -> Unit) {
+        val ls = lines(e, most)
         val w = e.w; val h = e.h
         val frameArea = w.toFloat() * h
         val pairs = ArrayList<IntArray>()
