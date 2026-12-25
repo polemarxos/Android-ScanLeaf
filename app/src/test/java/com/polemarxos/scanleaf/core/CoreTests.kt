@@ -316,6 +316,13 @@ class CoreTests {
         }
     }
 
+    /** The photo is taken while a live picture is still being looked at: the choice stays ended. */
+    @Test fun choiceEndsWithItsPhoto() {
+        val img = photo(tilted, 0x503828, 0xF0EEE8).shrinkTo(320); val p = Picker(); val mid = tilted.points.reduce { a, b -> a + b } * 0.25f
+        p.tap(mid); assertTrue(p.feed(img) != null)
+        repeat(12) { i -> p.tap(mid); p.feed(img); val t = kotlin.concurrent.thread { p.feed(img) }; Thread.sleep(i.toLong()); p.clear(); t.join(); assertNull(p.quad); assertTrue(p.idle) }
+    }
+
     /** A dark comic page on a crumpled blanket that ends over a floor: folds and the floor make longer lines than the page, still the page alone is found. */
     @Test fun pageOnCrumpledBlanket() {
         val w = 900; val h = 1200; val rnd = Random(4); val img = Img(w, h)
