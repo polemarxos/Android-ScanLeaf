@@ -95,8 +95,6 @@ fun PageScreen(vm: AppVM, doc: String, page: String) {
             run {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.more)) }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text(stringResource(R.string.find_page)) }, { menu = false; vm.findAgain(doc, listOf(p.id)) }, enabled = !busy)
-                    if (d.pages.size > 1) DropdownMenuItem({ Text(stringResource(R.string.find_all)) }, { menu = false; vm.findAgain(doc, d.pages.map { it.id }) }, enabled = vm.working.isEmpty())
                     DropdownMenuItem({ Text(stringResource(R.string.split_page)) }, { menu = false; if (p.signs.isEmpty()) vm.splitPage(doc, p.id) else split = true }, enabled = !busy)
                     val cleaned = vm.store.before(doc, p.id).exists()
                     if (!cleaned) DropdownMenuItem({ Text(stringResource(R.string.glare_page)) }, { menu = false; vm.removeGlare(doc, p.id) }, enabled = !busy)

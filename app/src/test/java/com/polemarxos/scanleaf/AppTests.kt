@@ -171,16 +171,4 @@ class AppTests {
         val r3 = rev(); vm.startGlare(doc, id); vm.photoTaken(shot(0.60f)); until("second photo") { rev() > r3 && id !in vm.working }
         shine(vm, doc, id).let { assertTrue("$old -> $it", it < old / 4) }; assertEquals(1, vm.store.get(doc)!!.pages.size); assertTrue(vm.store.before(doc, id).exists())
     }
-
-    /** A page that came out with table around it is found again in its photo. */
-    @Test fun wrongPageIsFoundAgain() {
-        com.polemarxos.scanleaf.data.Prefs.setForTest(com.polemarxos.scanleaf.data.Settings(autoText = false))
-        val vm = com.polemarxos.scanleaf.ui.AppVM(app); vm.startCamera(null); vm.photoTaken(Demo.shot(app.cacheDir))
-        fun until(ok: () -> Boolean) { val end = System.currentTimeMillis() + 60_000; while (!ok()) { assertTrue(System.currentTimeMillis() < end); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(20) } }
-        val doc = vm.cameraDoc!!; fun page() = vm.store.get(doc)!!.pages.single()
-        until { page().rev > 0 && vm.working.isEmpty() }; val right = page().quad
-        vm.store.editPage(doc, page().id) { it.copy(quad = com.polemarxos.scanleaf.core.Quad.FULL) }
-        val rev = page().rev; vm.findAgain(doc, listOf(page().id)); until { page().rev > rev && vm.working.isEmpty() }
-        assertTrue("${page().quad}", page().quad.distance(right) < 0.005f); assertTrue(vm.store.result(vm.store.get(doc)!!.id, page()).exists())
-    }
 }
