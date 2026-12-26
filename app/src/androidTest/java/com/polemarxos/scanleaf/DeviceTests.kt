@@ -83,6 +83,7 @@ class DeviceTests {
             lateinit var vm: AppVM
             s.onActivity { vm = ViewModelProvider(it)[AppVM::class.java]; vm.store.docs.value.forEach { d -> vm.store.delete(d.id) } }
             snap("01-empty")
+            assertTrue("the network runs on the phone", com.polemarxos.scanleaf.core.PageNet.ready)
             s.onActivity { vm.mode = Mode.PAGE; vm.photoTaken(Demo.shot(app.cacheDir)) }
             until("page ready and read") { vm.store.docs.value.singleOrNull()?.pages?.singleOrNull()?.text != null }
             val d = vm.store.docs.value.single()

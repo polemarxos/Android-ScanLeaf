@@ -235,7 +235,7 @@
     <string name="update_failed">The update did not work: %1$s</string>
     <string name="update">Update</string>
     <string name="later">Later</string>
-    <string name="about">Everything happens on your phone. The internet is used only for text languages and updates. Text reading by Tesseract, PDF tools by PDFBox.</string>
+    <string name="about">Everything happens on your phone. The internet is used only for text languages and updates. Page finding by U²-Net with ONNX Runtime, text reading by Tesseract, PDF tools by PDFBox.</string>
     <plurals name="pages">
         <item quantity="one">%d page</item>
         <item quantity="other">%d pages</item>

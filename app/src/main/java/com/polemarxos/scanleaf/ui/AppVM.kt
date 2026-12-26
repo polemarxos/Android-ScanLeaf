@@ -18,6 +18,7 @@ import com.polemarxos.scanleaf.core.Filters
 import com.polemarxos.scanleaf.core.Glare
 import com.polemarxos.scanleaf.core.IdCard
 import com.polemarxos.scanleaf.core.Img
+import com.polemarxos.scanleaf.core.PageNet
 import com.polemarxos.scanleaf.core.Paper
 import com.polemarxos.scanleaf.core.Placed
 import com.polemarxos.scanleaf.core.Quad
@@ -256,11 +257,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                         Pictures.saveJpeg(b, f, 90)
                         val img = b.toImg()
                         var found = if (chosen && live.isNotEmpty()) listOf(Detector.chosen(img, live[0])) else if (mode == Mode.PAGE && Prefs.value.sheets) Detector.severalExact(img).map { it.quad } else listOfNotNull(Detector.exact(img, mode == Mode.BOOK)?.quad)
-                        // The photo shows another shape than the calm live outline that the user saw: that one is taken, when it is in the photo.
-                        val seen = live.singleOrNull()
+                        // Without the network: when the photo shows another shape than the calm live outline that the user saw, that one is taken, if it is in the photo.
+                        val edges = !PageNet.ready; val seen = live.singleOrNull().takeIf { edges }
                         if (!chosen && seen != null && found.size < 2 && found.firstOrNull()?.let { it.distance(seen) > 0.09f } == true) Detector.follow(img.shrinkTo(1100), seen)?.let { found = listOf(Detector.chosen(img, it)) }
                         // What the live picture showed counts when the photo itself shows less.
-                        val quads = if (found.isEmpty() || (!chosen && mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
+                        val quads = if (found.isEmpty() || (!chosen && edges && mode == Mode.PAGE && live.size > found.size)) live.ifEmpty { listOf(Quad.FULL) } else found
                         if (Prefs.value.glare && camera) {
                             val clean = Img(img.w, img.h, img.px.copyOf())
                             if (Shine.clean(clean, quads) > 0f) { f.copyTo(store.before(doc, id), true); Pictures.saveJpeg(clean.toBitmap(), f, 93); clean.px.copyInto(img.px) }

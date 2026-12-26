@@ -66,9 +66,12 @@ android {
         buildConfig = true
     }
     androidResources {
+        noCompress += "onnx"
         generateLocaleConfig = true
     }
     packaging {
+        // Packed native code: half the size to download.
+        jniLibs.useLegacyPackaging = true
         resources.excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/versions/9/OSGI-INF/MANIFEST.MF", "org/bouncycastle/**/*.properties")
     }
     testOptions {
@@ -90,6 +93,9 @@ android {
     }
 }
 
+// On the computer the tests use the same network with the desktop build of its runner.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach { exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android") }
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.06.00"))
     implementation("androidx.compose.ui:ui")
@@ -108,8 +114,11 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+    // Runs the network that finds the page.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
     testImplementation("org.robolectric:robolectric:4.15.1")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.test.ext:junit:1.2.1")

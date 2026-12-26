@@ -17,7 +17,7 @@ class Steady {
         seen.addFirst(found); while (seen.size > 12) seen.removeLast()
         if (shown.isEmpty()) return take(found)
         // Where it is now: seen directly, or still there but not as the best shape of this picture.
-        val now = if (same(shown, found, 0.045f)) found else shown.map { Detector.follow(img, it) }.let { l -> if (l.all { it != null }) l.filterNotNull() else null }
+        val now = if (same(shown, found, 0.045f)) found else if (PageNet.ready) null else shown.map { Detector.follow(img, it) }.let { l -> if (l.all { it != null }) l.filterNotNull() else null }
         val best = seen.filter { it.isNotEmpty() }.maxByOrNull { votes(it) }
         // Several sheets are only looked for now and then: they need fewer votes.
         val more = if (best != null && best.size > shown.size) 0.8f else 1.6f

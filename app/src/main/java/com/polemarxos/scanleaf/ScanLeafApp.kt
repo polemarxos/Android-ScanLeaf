@@ -9,6 +9,7 @@ class ScanLeafApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        com.polemarxos.scanleaf.core.PageNet.source = { assets.open("page.onnx").use { it.readBytes() } }
         Langs.init(this)
         Pdfs.init(this)
     }

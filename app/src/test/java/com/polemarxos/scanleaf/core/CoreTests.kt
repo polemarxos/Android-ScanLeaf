@@ -52,6 +52,26 @@ class CoreTests {
         check("turned", photo(turned, 0x405060, 0xF0EEE8), Quad.sorted(turned.points), 0.015f)
     }
 
+    @Test fun findsPagesWithoutTheNetwork() { assertTrue(PageNet.ready); PageNet.on = false; try { assertFalse(PageNet.ready); findsPages(); assertTrue(Detector.exact(blanket().first)?.quad != null) } finally { PageNet.on = true } }
+
+    /** A sheet on a crumpled, striped blanket. */
+    private fun blanket(): Pair<Img, Quad> {
+        val img = photo(tilted, 0xC87828, 0xEDE6DA, 0.1f); val w = img.w; val h = img.h; val m = Homography.toQuad(tilted.scale(w.toFloat(), h.toFloat())); val on = BooleanArray(w * h)
+        for (j in 0 until 2600) for (i in 0 until 2000) { val p = m.map(i / 2000.0, j / 2600.0); val x = p.x.toInt(); val y = p.y.toInt(); if (x in 0 until w && y in 0 until h) on[y * w + x] = true }
+        for (y in 0 until h) for (x in 0 until w) if (!on[y * w + x]) {
+            val f = 0.75 + 0.35 * kotlin.math.sin(x * 0.021 + 2.5 * kotlin.math.sin(y * 0.011)) * kotlin.math.cos(y * 0.017 + 1.7 * kotlin.math.sin(x * 0.013)) + if ((x + 40 * kotlin.math.sin(y * 0.01)).toInt() / 45 % 2 == 0) 0.2 else 0.0
+            val c = img.px[y * w + x]; img.px[y * w + x] = Img.rgb(clamp255(((c shr 16 and 255) * f).toInt()), clamp255(((c shr 8 and 255) * f).toInt()), clamp255(((c and 255) * f).toInt()))
+        }
+        return img to tilted
+    }
+
+    @Test fun findsPageOnBlanket() {
+        val (img, q) = blanket(); check("blanket", img, q, 0.012f)
+        val live = Detector.quick(img.shrinkTo(480))!!.quad; assertTrue("live off by ${live.distance(q)}", live.distance(q) < 0.02f)
+        assertEquals(1, Detector.severalExact(img).size)
+        assertTrue(Detector.around(img, Pt(0.5f, 0.5f)).first().distance(q) < 0.02f)
+    }
+
     /** Several sheets on one table: each photo is painted over the last, only inside its page. */
     private fun sheets(qs: List<Quad>, table: Int, paper: Int, shadow: Float = 0.25f): Img {
         val base = photo(qs[0], table, paper, shadow)

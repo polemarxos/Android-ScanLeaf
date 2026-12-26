@@ -30,7 +30,8 @@ class SamplesExport {
         File(dir!!).listFiles()!!.filter { it.extension == "ppm" }.sorted().forEach { f ->
             val img = load(f)
             val small = img.shrinkTo(480)
-            repeat(3) { Detector.quick(small) }
+            val measuring = File(dir, "truth.txt").exists()
+            if (!measuring) repeat(3) { Detector.quick(small) }
             val t0 = System.nanoTime(); val q = Detector.quick(small)
             val t1 = System.nanoTime(); val found = Detector.exact(img)
             val t2 = System.nanoTime()
@@ -38,8 +39,9 @@ class SamplesExport {
                 "%s %s %.2f %d %s\n".format(java.util.Locale.US, f.nameWithoutExtension, kind, d?.score ?: 0f, ns / 1_000_000,
                     d?.quad?.points?.joinToString(" ") { "%.4f %.4f".format(java.util.Locale.US, it.x, it.y) } ?: "-"))
             line("quick", q, t1 - t0); line("exact", found, t2 - t1)
-            val t3 = System.nanoTime(); val many = Detector.severalQuick(small); val t4 = System.nanoTime()
-            Detector.severalExact(img).forEachIndexed { i, d -> line("sheet${i + 1}of${many.size}", d, t4 - t3) }
+            if (measuring) line("parts${Detector.severalQuick(small).size}", found, 0)
+            if (!measuring) { val t3 = System.nanoTime(); val many = Detector.severalQuick(small); val t4 = System.nanoTime()
+            Detector.severalExact(img).forEachIndexed { i, d -> line("sheet${i + 1}of${many.size}", d, t4 - t3) } }
             val quad = found?.quad ?: Quad.FULL
             if (f.name.startsWith("book")) {
                 val whole = Detector.exact(img, book = true)
@@ -53,7 +55,7 @@ class SamplesExport {
             }
             else line("snug", found?.let { it.copy(quad = Snug.page(img, it.quad, -1)) }, 0)
             // Looks take time: not for the measuring sets.
-            if (File(dir, "truth.txt").exists()) return@forEach
+            if (measuring) return@forEach
             val page = Warp.page(img, quad, 1600)
             for (flt in Filter.entries) Filters.apply(Img(page.w, page.h, page.px.copyOf()), flt).save(File(out, "${f.nameWithoutExtension}-${flt.ordinal + 1}.ppm"))
         }

@@ -2,6 +2,7 @@
 
 ## 1.0.0 (not released yet)
 - Scan pages with the camera: the edges are found live and the photo is taken by itself when the page is steady
+- A small neural network on the phone recognises the page, whatever it lies on: a crumpled blanket, a pattern, a dark or a white table. No photo leaves the phone
 - Pages are made flat and get their real shape; corners can be moved by hand with a magnifier
 - Looks: original, no shadows, clean, grey, black and white
 - ID card: both sides on one A4 page, in real size

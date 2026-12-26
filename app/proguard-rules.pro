@@ -5,3 +5,5 @@
 -keep class com.tom_roush.pdfbox.pdmodel.encryption.** { *; }
 -dontwarn com.gemalto.jp2.**
 -dontwarn org.bouncycastle.**
+# The network runner is called from native code.
+-keep class ai.onnxruntime.** { *; }

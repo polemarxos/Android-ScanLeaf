@@ -234,7 +234,7 @@
     <string name="update_failed">Η ενημέρωση δεν έγινε: %1$s</string>
     <string name="update">Ενημέρωση</string>
     <string name="later">Αργότερα</string>
-    <string name="about">Όλα γίνονται στο κινητό σου. Το ίντερνετ χρησιμοποιείται μόνο για γλώσσες κειμένου και ενημερώσεις. Ανάγνωση κειμένου: Tesseract. Εργαλεία PDF: PDFBox.</string>
+    <string name="about">Όλα γίνονται στο κινητό σου. Το ίντερνετ χρησιμοποιείται μόνο για γλώσσες κειμένου και ενημερώσεις. Εντοπισμός σελίδας: U²-Net με ONNX Runtime. Ανάγνωση κειμένου: Tesseract. Εργαλεία PDF: PDFBox.</string>
     <plurals name="pages">
         <item quantity="one">%d σελίδα</item>
         <item quantity="other">%d σελίδες</item>

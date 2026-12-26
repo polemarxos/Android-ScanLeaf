@@ -88,6 +88,7 @@ import com.polemarxos.scanleaf.core.Img
 import com.polemarxos.scanleaf.core.Picker
 import com.polemarxos.scanleaf.core.Pt
 import com.polemarxos.scanleaf.core.Quad
+import com.polemarxos.scanleaf.core.PageNet
 import com.polemarxos.scanleaf.core.Steady
 import com.polemarxos.scanleaf.data.Prefs
 import com.polemarxos.scanleaf.data.Store
@@ -316,11 +317,11 @@ private fun LiveCamera(vm: AppVM, st: CameraState) {
                         if (shutter.feed(pick, img, System.currentTimeMillis())) st.shootCalm()
                         st.hold = shutter.progress
                     }; return@setAnalyzer }
-                    // Looking for several sheets takes longer: every third frame, and every frame while there are some.
+                    // The network sees all sheets at once. Without it, looking for several takes longer: every third frame, and every frame while there are some.
                     val several = vm.mode == Mode.PAGE && Prefs.value.sheets
-                    val now = System.currentTimeMillis()
-                    val holding = now - seen[0] < 900
-                    val many = if (several && (holding || round[0]++ % 3 == 0)) Detector.severalQuick(img).map { it.quad } else emptyList()
+                    val now = System.currentTimeMillis(); val net = PageNet.ready
+                    val holding = !net && now - seen[0] < 900
+                    val many = if (several && (net || holding || round[0]++ % 3 == 0)) Detector.severalQuick(img).map { it.quad } else emptyList()
                     if (many.size > 1) seen[0] = now
                     // One frame that misses a sheet must not make the outline jump.
                     if (many.size < 2 && several && holding) return@setAnalyzer

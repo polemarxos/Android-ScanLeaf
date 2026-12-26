@@ -21,9 +21,48 @@ object Trim {
         val m = Homography.toQuad(quad.scale(small.w.toFloat(), small.h.toFloat()))
         val depth = arrayOfNulls<FloatArray>(4); val paint = arrayOfNulls<IntArray>(4)
         val table = table(small, quad)
-        for (side in 0..3) if (side != bound) { val r = walk(small, m, side, table, true); if (r != null && r.even) { depth[side] = r.depth; paint[side] = r.color } }
+        val net = Mask.of(small, quad)
+        for (side in 0..3) if (side != bound) { val r = walk(small, m, side, table, true)?.takeIf { it.even } ?: net?.let { seen(small, m, side, it) }; if (r != null) { depth[side] = r.depth; paint[side] = r.color } }
         if (depth.all { it == null }) return 0f
         return paint(photo, quad, depth, paint)
+    }
+
+    /** What the network takes for paper, close around the page. */
+    private class Mask(val m: FloatArray, val x: Float, val y: Float, val w: Float, val h: Float) {
+        /** At a point of the photo, 0..1. */
+        fun at(u: Float, v: Float): Float { val n = PageNet.SIDE; val a = ((u - x) / w * n).toInt(); val b = ((v - y) / h * n).toInt(); return if (a in 0 until n && b in 0 until n) m[b * n + a] else 0f }
+
+        companion object {
+            fun of(p: Img, q: Quad): Mask? {
+                val l = q.points; val x0 = l.minOf { it.x }; val x1 = l.maxOf { it.x }; val y0 = l.minOf { it.y }; val y1 = l.maxOf { it.y }; val mx = 0.08f * (x1 - x0); val my = 0.08f * (y1 - y0)
+                val a = floatArrayOf(max(0f, x0 - mx), max(0f, y0 - my), min(1f, x1 + mx), min(1f, y1 + my))
+                return PageNet.mask(p, a)?.let { Mask(it, a[0], a[1], a[2] - a[0], a[3] - a[1]) }
+            }
+        }
+    }
+
+    /** The bent edge as the network sees it, for pages whose colour is too much like the table's (black comics on a dark blanket); null when the side is straight or no single colour runs along it. */
+    private fun seen(p: Img, m: Homography, side: Int, net: Mask): Edge? {
+        val step = 0.002; val most = (0.10 / step).toInt()
+        val raw = IntArray(N) { k -> var i = 0
+            fun on(i: Int): Boolean { val (u, v) = place(side, (k + 0.5) / N, i * step); val q = m.map(u, v); return net.at(q.x / p.w, q.y / p.h) > 0.5f }
+            while (i <= most && !(on(i) && on(i + 2))) i++
+            i }
+        // Deeper than paper bends: the network is not sure here.
+        if (raw.count { it > most } > N / 10) return null
+        val even = FloatArray(N) { k -> val l = (max(0, k - 5)..min(N - 1, k + 5)).map { raw[it] }.sorted(); l[l.size / 2].toFloat() }
+        val deep = FloatArray(N) { k -> val l = max(0, k - 3)..min(N - 1, k + 3); var t = 0f; for (z in l) t += even[z]; t / l.count() }
+        if (deep.max() * step < 0.006) return null
+        val color = IntArray(N) { k -> val l = ArrayList<Int>()
+            for (kk in max(0, k - 5)..min(N - 1, k + 5)) for (z in 3..8) { val (u, v) = place(side, (kk + 0.5) / N, (deep[k] + z) * step); val q = m.map(u, v); val x = q.x.toInt(); val y = q.y.toInt(); if (x in 0 until p.w && y in 0 until p.h) l += p[x, y] }
+            if (l.isEmpty()) 0 else { l.sortBy { Img.luma(it) }; l[l.size / 2] } }
+        val ok = (0..2).all { c -> val v = color.map { it shr (16 - 8 * c) and 255 }.sorted(); v[N * 9 / 10] - v[N / 10] < 60 }
+        if (!ok) return null
+        // One colour runs along the side: places that show another one (a picture close to the edge, a bit of blanket) take the usual one.
+        val mid = IntArray(3) { c -> color.map { it shr (16 - 8 * c) and 255 }.sorted()[N / 2] }
+        val calm = IntArray(N) { k -> if ((0..2).all { c -> abs((color[k] shr (16 - 8 * c) and 255) - mid[c]) < 14 }) color[k] else Img.rgb(mid[0], mid[1], mid[2]) }
+        // A little more than seen: the rim of the paper is half shadow.
+        return Edge(FloatArray(N) { ((deep[it] + 2.2f) * step).toFloat() }, calm, true)
     }
 
     /** [even]: the page has one and the same colour all along the side, so the table can be painted with it. */

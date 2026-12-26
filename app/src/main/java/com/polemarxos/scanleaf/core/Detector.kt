@@ -22,12 +22,43 @@ object Detector {
     private val COS = FloatArray(ANGLES) { cos(PI * it / ANGLES).toFloat() }
     private val SIN = FloatArray(ANGLES) { sin(PI * it / ANGLES).toFloat() }
 
+    /**
+     * What the network recognises as sheets, largest first; null when it does not run or is not sure, then the edges are searched.
+     * [book]: all of it is one open book. [photo]: with a second, closer look for exact sides.
+     */
+    private fun known(img: Img, book: Boolean, photo: Boolean): List<Found>? {
+        val n = PageNet.SIDE
+        fun look(k: Int) = PageNet.mask(img, look = k)?.let { m -> Shapes.find(m, n, n, book).filter { it.score > SURE && it.quad.area() > 0.01f } }.orEmpty()
+        // A photo is looked at three ways (as it is, in the mirror, upside down): the clearest answer counts.
+        val l = (if (photo) listOf(0, 1, 2) else listOf(0)).map { look(it) }.maxBy { s -> if (s.isEmpty()) 0f else s.sumOf { it.score.toDouble() * it.size }.toFloat() / s.sumOf { it.size } }
+        if (l.isEmpty()) return null
+        return l.map { s -> Found((if (photo) closer(img, s, book) else null)?.quad ?: s.quad, s.score) }
+    }
+
+    /** Looks at the sheet again with only a little around it: a small one gets more of the network's points. */
+    private fun closer(img: Img, s: Shapes.Shape, book: Boolean): Shapes.Shape? {
+        val p = s.quad.points; val x0 = p.minOf { it.x }; val x1 = p.maxOf { it.x }; val y0 = p.minOf { it.y }; val y1 = p.maxOf { it.y }
+        val mx = 0.14f * (x1 - x0); val my = 0.14f * (y1 - y0)
+        val a = floatArrayOf(max(0f, x0 - mx), max(0f, y0 - my), min(1f, x1 + mx), min(1f, y1 + my))
+        if ((a[2] - a[0]) * (a[3] - a[1]) > 0.85f) return null
+        val n = PageNet.SIDE
+        val f = Shapes.find(PageNet.mask(img, a) ?: return null, n, n, book).firstOrNull() ?: return null
+        val q = f.quad.map { Pt(a[0] + it.x * (a[2] - a[0]), a[1] + it.y * (a[3] - a[1])) }
+        // Only a finer answer to the same question.
+        return if (f.score > s.score - 0.03f && q.distance(s.quad) < 0.06f) Shapes.Shape(q, f.score, f.size) else null
+    }
+
+    private const val SURE = 0.80f
+
     /** For the live picture: quick, a few pixels of error. [book]: both pages are wanted, so the middle of the picture (the fold) lies well inside. */
-    fun quick(img: Img, book: Boolean = false): Found? { val s = img.shrinkTo(SMALL); return onPaper(s, search(s, book)) }
+    fun quick(img: Img, book: Boolean = false): Found? = known(img, book, false)?.first() ?: byEdges(img, book)
+
+    private fun byEdges(img: Img, book: Boolean): Found? { val s = img.shrinkTo(SMALL); return onPaper(s, search(s, book)) }
 
     /** For a taken photo: quick search, then each side is moved onto the real edge. */
     fun exact(img: Img, book: Boolean = false): Found? {
         val mid = img.shrinkTo(1100)
+        known(mid, book, true)?.let { return it[0].copy(quad = refine(mid, it[0].quad, 7)) }
         val f = onPaper(mid.shrinkTo(400), search(mid.shrinkTo(SMALL), book)) ?: return null
         return f.copy(quad = refine(mid, f.quad))
     }
@@ -160,8 +191,8 @@ object Detector {
     /** The shapes around a point that was tapped, best first. */
     fun around(img: Img, p: Pt): List<Quad> = shapes(img.shrinkTo(SMALL), 6) { inside(p, it) }.map { it.quad }.let { l ->
         // After the clearest one first those inside of it, then the larger ones.
-        val sheet = severalQuick(img).takeIf { it.size > 1 }?.firstOrNull { inside(p, it.quad) }?.quad
-        val first = sheet ?: l.firstOrNull() ?: return emptyList()
+        val sheet = apart(img.shrinkTo(WIDE))?.takeIf { it.size > 1 }?.firstOrNull { inside(p, it.quad) }?.quad
+        val first = known(img, false, false)?.firstOrNull { inside(p, it.quad) }?.quad ?: sheet ?: l.firstOrNull() ?: return emptyList()
         listOf(first) + l.filter { it.distance(first) >= 0.07f }.sortedBy { it.area() > first.area() }
     }
 
@@ -180,10 +211,19 @@ object Detector {
      * Separate sheets in one photo, in reading order. One page (or none) gives a list of one (or none).
      * Sheets count as separate only when the table shows between them, so columns, boxes and folds never split a page.
      */
-    fun severalQuick(img: Img): List<Found> = apart(img.shrinkTo(WIDE)) ?: listOfNotNull(quick(img))
+    fun severalQuick(img: Img): List<Found> = known(img, false, false)?.let { order(parted(img, it)) } ?: apart(img.shrinkTo(WIDE)) ?: listOfNotNull(byEdges(img, false))
+
+    /** Two sheets that nearly touch are one shape for the network: when the table shows between them they are taken apart. */
+    private fun parted(img: Img, l: List<Found>): List<Found> {
+        val q = l.singleOrNull()?.quad ?: return l
+        val many = apart(img.shrinkTo(WIDE))?.takeIf { it.size > 1 } ?: return l
+        val sum = many.sumOf { it.quad.area().toDouble() }.toFloat()
+        return if (many.all { m -> inside(m.quad.points.reduce { a, b -> a + b } * 0.25f, q) } && sum > 0.75f * q.area() && sum < 1.05f * q.area()) many else l
+    }
 
     fun severalExact(img: Img): List<Found> {
         val mid = img.shrinkTo(1100)
+        known(mid, false, true)?.let { l -> return order(parted(mid, l)).map { it.copy(quad = refine(mid, it.quad, 7)) } }
         val many = apart(mid.shrinkTo(WIDE)) ?: return listOfNotNull(exact(img))
         return many.map { it.copy(quad = refine(mid, it.quad)) }
     }
@@ -557,12 +597,13 @@ object Detector {
 
     private const val FRAME = 0.34f
 
-    private fun refine(img: Img, quad: Quad): Quad {
+    /** [near]: how far (points of 1100) a side may move, when it is already known well. */
+    private fun refine(img: Img, quad: Quad, near: Int = 0): Quad {
         val e = edges(img, 0)
         val w = e.w; val h = e.h
         val q = quad.scale((w - 1).toFloat(), (h - 1).toFloat())
         val p = q.points
-        val reach = (max(w, h) / SMALL.toFloat() * 2.6f).roundToInt()
+        val reach = if (near > 0) near else (max(w, h) / SMALL.toFloat() * 2.6f).roundToInt()
         // Each side as a line: point + direction.
         val fitted = Array(4) { i ->
             val a = p[i]; val b = p[(i + 1) % 4]
