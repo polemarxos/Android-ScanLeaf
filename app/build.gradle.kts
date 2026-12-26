@@ -115,10 +115,11 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     // Runs the network that finds the page.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")
+    // Stay on 1.28.0: 1.23 crashes and 1.27 calculates wrongly on Snapdragon 8 Elite Gen 5, 1.29 and later send usage data. Check others with tools/armcheck.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.28.0")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.28.0")
     testImplementation("org.robolectric:robolectric:4.15.1")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("androidx.test.ext:junit:1.2.1")

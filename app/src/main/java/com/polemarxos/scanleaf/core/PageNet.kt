@@ -20,14 +20,38 @@ object PageNet {
     private var session: OrtSession? = null
     private var tried = false
 
+    /** Remembers across starts that the network was being tried, see [open]. */
+    @Volatile var guard: File? = null
+
     private fun open(): OrtSession? = synchronized(this) {
         if (!tried) {
             tried = true
-            // Without it (a phone that cannot load it) the search for edges does the work as before.
-            session = try { source()?.let { bytes -> OrtSession.SessionOptions().use { o ->
-                o.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4)); OrtEnvironment.getEnvironment().createSession(bytes, o) } } } catch (_: Throwable) { null }
+            // Machine code that a processor does not know ends the whole app and cannot be caught. So every try is noted down first and
+            // crossed out after it went well; after two that did not come back, the search for edges does the work as before.
+            val note = guard; val failed = try { note?.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0 } catch (_: Exception) { 0 }
+            if (failed < 2) {
+                try { note?.writeText("${failed + 1}") } catch (_: Exception) {}
+                session = try { source()?.let { start(it) }?.let { s -> if (sound(s)) s else { s.close(); null } } } catch (_: Throwable) { null }
+                try { note?.delete() } catch (_: Exception) {}
+            }
         }
         session
+    }
+
+    private fun start(bytes: ByteArray): OrtSession = OrtSession.SessionOptions().use { o ->
+        o.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+        // The special ARM kernels crashed (1.23) or calculated wrongly (1.27) on Snapdragon 8 Elite Gen 5: the plain ones run everywhere.
+        o.addConfigEntry("mlas.disable_kleidiai", "1")
+        // Give memory back after every picture.
+        o.setCPUArenaAllocator(false)
+        OrtEnvironment.getEnvironment().createSession(bytes, o)
+    }
+
+    /** A white sheet on a dark table must be seen as one; a processor that calculates wrongly would find anything. */
+    private fun sound(s: OrtSession): Boolean {
+        val m = run(s, IntArray(SIDE * SIDE) { i -> if (i % SIDE in 80 until 240 && i / SIDE in 60 until 260) 0xFFECEAE6.toInt() else 0xFF4A3426.toInt() }, 0)
+        fun mean(x: IntRange, y: IntRange): Float { var t = 0f; for (v in y) for (u in x) t += m[v * SIDE + u]; return t / (x.count() * y.count()) }
+        return mean(100..220, 80..240) > 0.8f && mean(0..50, 0..319) < 0.2f && mean(270..319, 0..319) < 0.2f
     }
 
     val ready get() = on && open() != null
@@ -39,18 +63,22 @@ object PageNet {
     fun mask(img: Img, area: FloatArray = floatArrayOf(0f, 0f, 1f, 1f), look: Int = 0): FloatArray? {
         if (!on) return null
         val s = open() ?: return null
-        val p = part(img, area)
+        return try { run(s, part(img, area), look) } catch (_: Throwable) { null }
+    }
+
+    private fun run(s: OrtSession, p: IntArray, look: Int): FloatArray {
         val n = SIDE * SIDE; val x = FloatArray(3 * n)
         fun at(i: Int) = when (look) { 1 -> i / SIDE * SIDE + SIDE - 1 - i % SIDE; 2 -> n - 1 - i; else -> i }
         for (i in 0 until n) {
             val c = p[at(i)]
             x[i] = ((c shr 16 and 255) / 255f - 0.485f) / 0.229f; x[n + i] = ((c shr 8 and 255) / 255f - 0.456f) / 0.224f; x[2 * n + i] = ((c and 255) / 255f - 0.406f) / 0.225f
         }
-        return try {
-            OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), FloatBuffer.wrap(x), longArrayOf(1, 3, SIDE.toLong(), SIDE.toLong())).use { t ->
-                s.run(mapOf(s.inputNames.first() to t)).use { r -> val b = (r[0] as OnnxTensor).floatBuffer; FloatArray(n) { b.get(at(it)) } } }
-        } catch (_: Throwable) { null }
+        return OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), FloatBuffer.wrap(x), longArrayOf(1, 3, SIDE.toLong(), SIDE.toLong())).use { t ->
+            s.run(mapOf(s.inputNames.first() to t)).use { r -> val b = (r[0] as OnnxTensor).floatBuffer; FloatArray(n) { b.get(at(it)) } } }
     }
+
+    /** Tests: as after a new start of the app. */
+    internal fun forget() = synchronized(this) { session?.close(); session = null; tried = false }
 
     /** Pressed into a square, every point the mean of all it covers. */
     private fun part(img: Img, a: FloatArray): IntArray {

@@ -54,6 +54,16 @@ class CoreTests {
 
     @Test fun findsPagesWithoutTheNetwork() { assertTrue(PageNet.ready); PageNet.on = false; try { assertFalse(PageNet.ready); findsPages(); assertTrue(Detector.exact(blanket().first)?.quad != null) } finally { PageNet.on = true } }
 
+    /** A phone on which the network ended the app twice must open the camera without it; one bad end may have been the user's. */
+    @Test fun networkThatCrashedIsLeftAlone() {
+        val f = java.io.File.createTempFile("net", null)
+        try {
+            PageNet.guard = f
+            f.writeText("1"); PageNet.forget(); assertTrue(PageNet.ready); assertFalse(f.exists())
+            f.writeText("2"); PageNet.forget(); assertFalse(PageNet.ready); assertTrue(f.exists()); assertTrue(Detector.exact(blanket().first)?.quad != null)
+        } finally { PageNet.guard = null; f.delete(); PageNet.forget() }
+    }
+
     /** A sheet on a crumpled, striped blanket. */
     private fun blanket(): Pair<Img, Quad> {
         val img = photo(tilted, 0xC87828, 0xEDE6DA, 0.1f); val w = img.w; val h = img.h; val m = Homography.toQuad(tilted.scale(w.toFloat(), h.toFloat())); val on = BooleanArray(w * h)
